@@ -11,7 +11,7 @@
 ;;; Commentary:
 
 ;; This package presents EMMS data in a responsive album grid, a configurable
-;; track table, and a full-page Now Playing view.  EMMS remains responsible
+;; song list, and a full-page Now Playing view.  EMMS remains responsible
 ;; for the library, filters, covers, lyrics, playlists, playback, and timing.
 
 ;;; Code:
@@ -40,7 +40,7 @@
   :group 'emms-ui)
 (defcustom emms-ui-track-columns
   '(status info-title info-playing-time info-artist info-album info-genre)
-  "EMMS properties displayed in the track table."
+  "EMMS properties displayed in the song list."
   :type '(repeat symbol))
 (defcustom emms-ui-now-playing-default-view 'cover
   "Initial Now Playing view."
@@ -61,10 +61,8 @@
   :type '(alist :key-type string :value-type symbol))
 
 (defconst emms-ui-albums-buffer-name "*EMMS UI Albums*")
-(defconst emms-ui-tracks-buffer-name "*EMMS UI Tracks*")
+(defconst emms-ui-list-buffer-name "*EMMS UI List*")
 (defconst emms-ui-now-playing-buffer-name "*EMMS UI Now Playing*")
-(defconst emms-ui-now-playing-header
-  " Now Playing    [c cover] [m metadata] [l lyrics] [p playlist] [q quit]")
 (defconst emms-ui--filter-fields
   '(info-title info-artist info-albumartist info-album info-genre name))
 (defvar-local emms-ui--filter "")
@@ -100,6 +98,27 @@
   (interactive)
   (setq emms-ui--filter "" emms-ui--filter-function nil)
   (emms-ui-refresh))
+(defun emms-ui-clear-filter-at-event (event)
+  "Clear the filter in the header-line window clicked by mouse EVENT."
+  (interactive "e")
+  (with-current-buffer
+      (window-buffer (posn-window (event-start event)))
+    (emms-ui-clear-filter)))
+(defvar-keymap emms-ui-filter-header-map
+  :doc "Keymap for clearing an EMMS UI filter from a header line."
+  "<header-line> <down-mouse-1>" #'ignore
+  "<header-line> <mouse-1>" #'emms-ui-clear-filter-at-event
+  "<follow-link>" 'mouse-face)
+(defun emms-ui--filter-header (&optional separator)
+  "Return the clickable current filter for a header line, or nil.
+Prefix it with a separator when SEPARATOR is non-nil."
+  (unless (string-empty-p emms-ui--filter)
+    (propertize (format (if separator " · ∀%s" "∀%s")
+                        emms-ui--filter)
+                'help-echo "Click to clear filter"
+                'mouse-face 'header-line-highlight
+                'keymap emms-ui-filter-header-map
+                'local-map emms-ui-filter-header-map)))
 (defun emms-ui-refresh (&optional preserve-position)
   "Refresh the current view, preserving position when PRESERVE-POSITION is non-nil."
   (interactive (list t))
@@ -160,7 +179,7 @@
   'face 'default
   'cursor-face 'emms-ui-album-focus
   'follow-link t
-  'action #'emms-ui-albums-show-tracks)
+  'action #'emms-ui-albums-show-list)
 
 (defun emms-ui-albums--spacing (index cell-width)
   "Return display space aligning INDEX within CELL-WIDTH."
@@ -212,13 +231,13 @@
   (emms-source-add #'mapc #'emms-playlist-insert-track
                    (emms-ui-albums--album-at-point)))
 
-(defun emms-ui-albums-show-tracks (&optional button)
-  "Show the album at point or BUTTON as a filter in the track table."
+(defun emms-ui-albums-show-list (&optional button)
+  "Show the album at point or BUTTON as a filter in the song list."
   (interactive)
   (let* ((tracks (if button (button-get button 'emms-ui-album)
                    (emms-ui-albums--album-at-point)))
          (album (emms-ui--field (car tracks) 'info-album)))
-    (emms-ui-tracks
+    (emms-ui-list
      album (emms-filters-make-filter-fields-search
             '(info-album) (concat "\\`" (regexp-quote album) "\\'")))))
 
@@ -236,12 +255,36 @@
   (setq emms-ui-albums--descending (not emms-ui-albums--descending))
   (emms-ui-refresh))
 
+(defun emms-ui-albums-reverse-sort-at-event (event)
+  "Reverse sorting in the Albums header-line window clicked by mouse EVENT."
+  (interactive "e")
+  (with-current-buffer
+      (window-buffer (posn-window (event-start event)))
+    (emms-ui-albums-reverse-sort)))
+
+(defvar-keymap emms-ui-albums-sort-header-map
+  :doc "Keymap for reversing Albums sorting from the header line."
+  "<header-line> <down-mouse-1>" #'ignore
+  "<header-line> <mouse-1>" #'emms-ui-albums-reverse-sort-at-event
+  "<follow-link>" 'mouse-face)
+
 (defun emms-ui-albums--move-row (count)
   "Move COUNT rows in the album grid."
   (let ((step (* count emms-ui-albums--columns)))
     (if (> step 0)
         (forward-button step t t)
       (backward-button (- step) t t))))
+
+(defun emms-ui-albums--header (count)
+  "Return the Albums header for COUNT visible albums."
+  (concat (format " Albums (%d " count)
+          (propertize (if emms-ui-albums--descending "▼" "▲")
+                      'help-echo "Click to reverse sorting"
+                      'mouse-face 'header-line-highlight
+                      'keymap emms-ui-albums-sort-header-map
+                      'local-map emms-ui-albums-sort-header-map)
+          ")"
+          (emms-ui--filter-header t)))
 
 (defun emms-ui-albums--render (&optional preserve-position)
   "Render the album grid, preserving point when PRESERVE-POSITION is non-nil."
@@ -260,11 +303,7 @@
          (inhibit-read-only t))
     (setq emms-ui-albums--columns columns
           header-line-format
-          (format " Albums · %d · %s%s%s    / filter  s sort  RET play  v tracks  N now"
-                  (length albums) emms-ui-albums--sort
-                  (if emms-ui-albums--descending " ↓" " ↑")
-                  (if (string-empty-p emms-ui--filter)
-                      "" (format " · %s" emms-ui--filter))))
+          (emms-ui-albums--header (length albums)))
     (erase-buffer)
     (if albums
         (dolist (row (seq-partition albums columns))
@@ -278,15 +317,16 @@
 
 (defvar-keymap emms-ui-albums-mode-map
   :parent special-mode-map
+  "<header-line> <down-mouse-1>" #'ignore
   "RET" #'emms-ui-albums-play
   "n" #'forward-button "p" #'backward-button
   "<right>" #'forward-button "<left>" #'backward-button
   "<down>" (lambda () (interactive) (emms-ui-albums--move-row 1))
   "<up>" (lambda () (interactive) (emms-ui-albums--move-row -1))
-  "a" #'emms-ui-albums-add "v" #'emms-ui-albums-show-tracks
+  "a" #'emms-ui-albums-add "v" #'emms-ui-albums-show-list
   "/" #'emms-ui-filter "C-c C-k" #'emms-ui-clear-filter
   "s" #'emms-ui-albums-sort "S" #'emms-ui-albums-reverse-sort
-  "t" #'emms-ui-tracks "N" #'emms-ui-now-playing
+  "l" #'emms-ui-list "N" #'emms-ui-now-playing
   "g" #'emms-ui-refresh "q" #'quit-window)
 
 (define-derived-mode emms-ui-albums-mode special-mode "EMMS-Albums"
@@ -306,7 +346,7 @@
   (unless (derived-mode-p 'emms-ui-albums-mode) (emms-ui-albums-mode))
   (emms-ui-refresh))
 
-;;;; Tracks
+;;;; List
 
 (defconst emms-ui--column-specs
   '((status "" 2) (info-title "Title" 30)
@@ -316,10 +356,16 @@
     (info-tracknumber "#" 5) (info-discnumber "Disc" 5)
     (info-composer "Composer" 22) (play-count "Plays" 7)
     (last-played "Last Played" 13) (name "Path" 45)))
-(defvar-local emms-ui-tracks--visible nil)
-(defvar-local emms-ui-tracks--columns nil)
+(defvar-local emms-ui-list--visible nil)
+(defvar-local emms-ui-list--columns nil)
 
-(defun emms-ui-tracks--less (property a b)
+(define-button-type 'emms-ui-list-track-button
+  'face 'default
+  'follow-link t
+  'help-echo "Play track"
+  'action #'emms-ui-list-play-button)
+
+(defun emms-ui-list--less (property a b)
   "Compare table entries A and B by PROPERTY."
   (if (memq property '(info-playing-time info-tracknumber
                                           info-discnumber play-count))
@@ -330,31 +376,37 @@
     (emms-string< (emms-ui--field (car a) property)
                   (emms-ui--field (car b) property))))
 
-(defun emms-ui-tracks--format (property)
+(defun emms-ui-list--format (property)
   "Return one `tabulated-list-format' entry for PROPERTY."
-  (pcase-let ((`(,_ ,label ,width)
-               (or (assq property emms-ui--column-specs)
-                   (list property
-                         (capitalize
-                          (string-replace
-                           "-" " " (string-remove-prefix
-                                    "info-" (symbol-name property))))
-                         18))))
-    (list label width
-          (unless (eq property 'status)
-            (apply-partially #'emms-ui-tracks--less property)))))
+  (if (eq property 'filter)
+      (let ((label (emms-ui--filter-header)))
+        (list label (string-width label) nil))
+    (pcase-let ((`(,_ ,label ,width)
+                 (or (assq property emms-ui--column-specs)
+                     (list property
+                           (capitalize
+                            (string-replace
+                             "-" " " (string-remove-prefix
+                                      "info-" (symbol-name property))))
+                           18))))
+      (list label width
+            (unless (eq property 'status)
+              (apply-partially #'emms-ui-list--less property))))))
 
-(defun emms-ui-tracks--refresh (&optional preserve-position)
-  "Refresh the track table, preserving its row when PRESERVE-POSITION is non-nil."
+(defun emms-ui-list--refresh (&optional preserve-position)
+  "Refresh the song list, preserving its row when PRESERVE-POSITION is non-nil."
   (let* ((tracks (hash-table-values (emms-filters-last-search-cache)))
          (tracks (if emms-ui--filter-function
                      (seq-filter emms-ui--filter-function tracks)
                    tracks))
+         (columns (if (string-empty-p emms-ui--filter)
+                      emms-ui-list--columns
+                    (cons 'filter emms-ui-list--columns)))
          (selected (emms-playlist-current-selected-track)))
-    (setq emms-ui-tracks--visible tracks
+    (setq emms-ui-list--visible tracks
           tabulated-list-format
-          (vconcat (mapcar #'emms-ui-tracks--format
-                           emms-ui-tracks--columns))
+          (vconcat (mapcar #'emms-ui-list--format
+                           columns))
           tabulated-list-entries
           (mapcar
            (lambda (track)
@@ -362,21 +414,20 @@
                    (vconcat
                     (mapcar
                      (lambda (property)
-                       (let ((value (emms-ui--field track property)))
-                         (if (eq track selected)
-                             (propertize value 'face 'bold)
+                       (let ((value (if (eq property 'filter) ""
+                                      (emms-ui--field track property))))
+                         (when (eq track selected)
+                           (setq value (propertize value 'face 'bold)))
+                         (if (and (eq property 'info-title)
+                                  (not (string-empty-p value)))
+                             (list value 'type 'emms-ui-list-track-button)
                            value)))
-                     emms-ui-tracks--columns))))
-           tracks)
-          header-line-format
-          (format " %s · %d songs%s    / filter  s sort  C columns  RET play  N now"
-                  "Songs" (length tracks)
-                  (if (string-empty-p emms-ui--filter)
-                      "" (format " · %s" emms-ui--filter))))
+                     columns))))
+           tracks))
     (tabulated-list-init-header)
     (tabulated-list-print preserve-position)))
 
-(defun emms-ui-tracks-play ()
+(defun emms-ui-list-play ()
   "Play the table row at point in the displayed order."
   (interactive)
   (let ((track (tabulated-list-get-id)))
@@ -390,13 +441,18 @@
        (text-property-any (point-min) (point-max) 'emms-track track)))
     (emms-start)))
 
-(defun emms-ui-tracks-add ()
+(defun emms-ui-list-play-button (button)
+  "Play the List row containing text BUTTON."
+  (goto-char (button-start button))
+  (emms-ui-list-play))
+
+(defun emms-ui-list-add ()
   "Add the table row at point to the EMMS playlist."
   (interactive)
   (emms-source-add #'mapc #'emms-playlist-insert-track
                    (list (tabulated-list-get-id))))
 
-(defun emms-ui-tracks-play-album ()
+(defun emms-ui-list-play-album ()
   "Play the album containing the table row at point."
   (interactive)
   (let* ((track (tabulated-list-get-id))
@@ -404,41 +460,41 @@
                           (emms-ui-albums--data))))
     (emms-source-play #'mapc #'emms-playlist-insert-track (cdr album))))
 
-(defun emms-ui-tracks-configure-columns ()
+(defun emms-ui-list-configure-columns ()
   "Choose the current table's EMMS property columns."
   (interactive)
   (let ((properties
          (delete-dups
           (append (mapcar #'car emms-ui--column-specs)
                   (cl-mapcan (lambda (track) (mapcar #'car (cdr track)))
-                             emms-ui-tracks--visible)))))
-    (setq emms-ui-tracks--columns
+                             emms-ui-list--visible)))))
+    (setq emms-ui-list--columns
           (mapcar #'intern
                   (completing-read-multiple
                    "Columns: " properties nil t nil nil
-                   (mapconcat #'symbol-name emms-ui-tracks--columns ","))))
+                   (mapconcat #'symbol-name emms-ui-list--columns ","))))
     (emms-ui-refresh)))
 
-(defvar-keymap emms-ui-tracks-mode-map
+(defvar-keymap emms-ui-list-mode-map
   :parent tabulated-list-mode-map
-  "RET" #'emms-ui-tracks-play "a" #'emms-ui-tracks-add
-  "A" #'emms-ui-tracks-play-album
+  "RET" #'emms-ui-list-play "a" #'emms-ui-list-add
+  "A" #'emms-ui-list-play-album
   "/" #'emms-ui-filter "C-c C-k" #'emms-ui-clear-filter
-  "s" #'tabulated-list-sort "C" #'emms-ui-tracks-configure-columns
+  "s" #'tabulated-list-sort "C" #'emms-ui-list-configure-columns
   "N" #'emms-ui-now-playing "g" #'emms-ui-refresh "q" #'quit-window)
 
-(define-derived-mode emms-ui-tracks-mode tabulated-list-mode "EMMS-Tracks"
-  "Major mode for the configurable EMMS track table."
-  (setq-local emms-ui--refresh-function #'emms-ui-tracks--refresh
-              emms-ui-tracks--columns emms-ui-track-columns
+(define-derived-mode emms-ui-list-mode tabulated-list-mode "EMMS-List"
+  "Major mode for the configurable EMMS song list."
+  (setq-local emms-ui--refresh-function #'emms-ui-list--refresh
+              emms-ui-list--columns emms-ui-track-columns
               tabulated-list-padding 1))
 
 ;;;###autoload
-(defun emms-ui-tracks (&optional filter-label filter-function)
-  "Open the track table, optionally applying FILTER-FUNCTION labeled FILTER-LABEL."
+(defun emms-ui-list (&optional filter-label filter-function)
+  "Open the song list, optionally applying FILTER-FUNCTION labeled FILTER-LABEL."
   (interactive)
-  (switch-to-buffer (get-buffer-create emms-ui-tracks-buffer-name))
-  (unless (derived-mode-p 'emms-ui-tracks-mode) (emms-ui-tracks-mode))
+  (switch-to-buffer (get-buffer-create emms-ui-list-buffer-name))
+  (unless (derived-mode-p 'emms-ui-list-mode) (emms-ui-list-mode))
   (when filter-function
     (setq emms-ui--filter filter-label
           emms-ui--filter-function filter-function))
@@ -472,13 +528,46 @@
 (defun emms-ui-now-playing-view (view)
   "Switch Now Playing to VIEW."
   (interactive
-   (list (or (alist-get last-command-event
-                        '((?c . cover) (?m . metadata)
-                          (?l . lyrics) (?p . playlist)))
-             (intern (completing-read
-                      "View: " '(cover metadata lyrics playlist) nil t)))))
+   (list (cond
+          ((memq last-command-event '(cover metadata lyrics playlist))
+           last-command-event)
+          ((alist-get last-command-event
+                      '((?c . cover) (?m . metadata)
+                        (?l . lyrics) (?p . playlist))))
+          (t (intern (completing-read
+                      "View: " '(cover metadata lyrics playlist) nil t))))))
   (setq emms-ui-now--view view)
   (emms-ui-refresh))
+
+(defconst emms-ui-now-view-menu
+  '("Now Playing"
+    ("View" ("Cover" . cover) ("Metadata" . metadata)
+     ("Lyrics" . lyrics) ("Playlist" . playlist)))
+  "Popup menu for choosing the Now Playing view.")
+
+(defvar-keymap emms-ui-now-header-map
+  :doc "Keymap for the Now Playing header line."
+  "<header-line> <down-mouse-1>" #'ignore
+  "<header-line> <mouse-1>" #'emms-ui-now-playing-menu
+  "<follow-link>" 'mouse-face)
+
+(defun emms-ui-now-playing-menu (event)
+  "Show the Now Playing view menu at mouse EVENT."
+  (interactive "e")
+  (let* ((window (posn-window (event-start event)))
+         (view (x-popup-menu event emms-ui-now-view-menu)))
+    (when view
+      (with-current-buffer (window-buffer window)
+        (emms-ui-now-playing-view view)))))
+
+(defun emms-ui-now--header ()
+  "Return the clickable header for the current Now Playing view."
+  (propertize
+   (format " Now Playing · %s" (capitalize (symbol-name emms-ui-now--view)))
+   'help-echo "Click to switch view"
+   'mouse-face 'header-line-highlight
+   'keymap emms-ui-now-header-map
+   'local-map emms-ui-now-header-map))
 
 (defun emms-ui-now--metadata (track)
   "Insert TRACK metadata from EMMS into the current buffer."
@@ -650,7 +739,8 @@
          (position (and preserve-position (point)))
          (inhibit-read-only t))
     (erase-buffer)
-    (setq emms-ui-now--progress-start nil emms-ui-now--progress-end nil)
+    (setq header-line-format (emms-ui-now--header)
+          emms-ui-now--progress-start nil emms-ui-now--progress-end nil)
     (if (or track (eq emms-ui-now--view 'playlist))
         (pcase emms-ui-now--view
           ('cover
@@ -715,6 +805,7 @@
 
 (defvar-keymap emms-ui-now-playing-mode-map
   :parent special-mode-map
+  "<header-line> <down-mouse-1>" #'ignore
   "RET" #'push-button "SPC" #'emms-pause
   "<left>" #'emms-seek-backward "<right>" #'emms-seek-forward
   "[" #'emms-seek-backward "]" #'emms-seek-forward
@@ -728,7 +819,7 @@
 (define-derived-mode emms-ui-now-playing-mode special-mode "EMMS-Now"
   "Major mode for the EMMS Now Playing page."
   (setq-local truncate-lines nil line-spacing 0
-              header-line-format emms-ui-now-playing-header
+              header-line-format (emms-ui-now--header)
               emms-ui--refresh-function #'emms-ui-now--render)
   (add-hook 'window-size-change-functions #'emms-ui--window-resized nil t)
   (add-hook 'kill-buffer-hook #'emms-ui-now--cancel-timer nil t))
@@ -749,7 +840,7 @@
 
 (defun emms-ui--player-event (&rest _)
   "Refresh visible views after an EMMS playback event."
-  (dolist (name (list emms-ui-tracks-buffer-name
+  (dolist (name (list emms-ui-list-buffer-name
                       emms-ui-now-playing-buffer-name))
     (when-let* ((buffer (get-buffer name))
                 ((get-buffer-window buffer t)))
@@ -759,23 +850,6 @@
                 emms-player-stopped-hook emms-player-finished-hook
                 emms-playlist-selection-changed-hook))
   (add-hook hook #'emms-ui--player-event))
-
-(defvar-keymap emms-ui-command-map
-  "a" #'emms-ui-albums "t" #'emms-ui-tracks
-  "n" #'emms-ui-now-playing "SPC" #'emms-pause
-  ">" #'emms-next "<" #'emms-previous
-  "r" #'emms-toggle-random-playlist "R" #'emms-toggle-repeat-playlist)
-
-(defvar emms-ui-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "C-c e") emms-ui-command-map)
-    map)
-  "Keymap used by `emms-ui-mode'.")
-
-;;;###autoload
-(define-minor-mode emms-ui-mode
-  "Globally bind the `emms-ui' command map below `C-c e'."
-  :global t :group 'emms-ui :lighter "" :keymap emms-ui-mode-map)
 
 ;;;###autoload
 (defalias 'emms-ui #'emms-ui-albums "Open the primary EMMS album view.")

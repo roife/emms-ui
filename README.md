@@ -10,8 +10,8 @@
   - 使用 Emacs 原生 `cursor-face` 标出键盘焦点。
   - 根据窗口像素宽度实时重排每行专辑数。
   - 支持正则过滤、按专辑／艺术家／年份排序、反向排序。
-  - 点击专辑封面进入完整歌曲表格，并附加精确匹配该专辑的 EMMS filter；清除过滤后恢复全部歌曲。
-- 歌曲表格
+  - 点击专辑封面进入完整歌曲列表，并附加精确匹配该专辑的 EMMS filter；清除过滤后恢复全部歌曲。
+- 歌曲列表
   - 基于 Emacs 内置 `tabulated-list-mode`。
   - `emms-ui-track-columns` 可配置任意 EMMS track property。
   - `C` 可从当前曲库实际存在的属性中选择列。
@@ -48,7 +48,7 @@
 (use-package emms-ui
   :load-path "~/code/emms-ui"
   :after emms
-  :commands (emms-ui emms-ui-albums emms-ui-tracks
+  :commands (emms-ui emms-ui-albums emms-ui-list
                      emms-ui-now-playing))
 ```
 
@@ -57,35 +57,40 @@
 | 命令 | 功能 |
 |---|---|
 | `M-x emms-ui` / `M-x emms-ui-albums` | 专辑网格 |
-| `M-x emms-ui-tracks` | 歌曲表格 |
+| `M-x emms-ui-list` | 歌曲列表 |
 | `M-x emms-ui-now-playing` | Now Playing |
-| `M-x emms-ui-mode` | 启用全局 `C-c e` 前缀键 |
 
-专辑和歌曲界面都使用 `/` 过滤、`C-c C-k` 清除过滤；所有界面都可用 `g` 刷新、`q` 退出。
+本包不安装全局 minor mode 或全局键盘绑定。
+
+专辑和歌曲界面都使用 `/` 过滤、`C-c C-k` 清除过滤；所有界面都可用
+`g` 刷新、`q` 退出。
 
 专辑网格：
 
 | 按键 | 功能 |
 |---|---|
 | `n` / `p`、方向键 | 移动 |
-| 鼠标点击封面 | 进入歌曲表格并按该专辑过滤 |
+| 鼠标点击封面 | 进入歌曲列表并按该专辑过滤 |
 | `RET` | 播放专辑 |
 | `a` | 追加专辑 |
-| `v` | 进入歌曲表格并按该专辑过滤 |
+| `v` | 进入歌曲列表并按该专辑过滤 |
 | `s` / `S` | 选择排序／反向排序 |
-| `t` / `N` | 歌曲表格／Now Playing |
+| `l` / `N` | 歌曲列表／Now Playing |
 
-歌曲表格：
+歌曲列表：
 
 | 按键 | 功能 |
 |---|---|
-| `RET` | 播放当前行，并使用当前表格顺序作为播放列表 |
+| 鼠标点击标题 | 播放当前歌曲，并使用当前列表顺序作为播放列表 |
+| `RET` | 播放当前行，并使用当前列表顺序作为播放列表 |
 | `a` / `A` | 追加歌曲／播放所在专辑 |
 | `s` | 按当前列排序 |
 | `C` | 选择当前 buffer 的列 |
 | `N` | Now Playing |
 
-三个入口都使用 `switch-to-buffer`，因此会在当前窗口直接切换，不受 `display-buffer` 分窗规则影响。点击专辑不会建立独立歌曲子集：Tracks 仍以完整 EMMS cache 为数据源，只附加一个限定 `info-album` 的精确 filter；按 `C-c C-k` 即可恢复全部歌曲。
+三个入口都使用 `switch-to-buffer`，因此会在当前窗口直接切换，不受
+`display-buffer` 分窗规则影响。点击 Albums header 中的 `▲`／`▼` 可翻转
+排序，Albums 和 List header 中的筛选标签可点击清除筛选。
 
 Now Playing：
 
@@ -97,6 +102,8 @@ Now Playing：
 | `r` / `R` | 随机播放／列表循环 |
 | `c` / `m` / `l` / `p` | 封面／元信息／歌词／播放列表 |
 | `q` | 退出 |
+
+点击 Now Playing header 可切换 Cover、Metadata、Lyrics 和 Playlist。
 
 ## 配置
 

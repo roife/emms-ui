@@ -7,6 +7,10 @@
         (emms-track-initialize-functions nil) (track (emms-track 'file name)))
     (while properties (emms-track-set track (pop properties) (pop properties)))
     track))
+(ert-deftest emms-ui-list-replaces-the-tracks-command ()
+  (should (fboundp 'emms-ui-list))
+  (should-not (fboundp 'emms-ui-tracks))
+  (should (equal emms-ui-list-buffer-name "*EMMS UI List*")))
 (ert-deftest emms-ui-groups-albums-with-emms-natural-order ()
   (let* ((two (emms-ui-test-track "/m/02" 'info-album "Album"
                                   'info-title "Two" 'info-tracknumber "2"))
@@ -57,14 +61,90 @@
     (should-not cursor-type)
     (should (eq (get-text-property (point-min) 'cursor-face)
                 'emms-ui-album-focus))))
+(ert-deftest emms-ui-headers-show-state-without-key-hints ()
+  (with-temp-buffer
+    (setq emms-ui-albums--descending nil emms-ui--filter "")
+    (let ((header (emms-ui-albums--header 166)))
+      (should (equal (substring-no-properties header) " Albums (166 ▲)"))
+      (should (eq (get-text-property
+                   (string-match-p "▲" header) 'keymap header)
+                  emms-ui-albums-sort-header-map)))
+    (setq emms-ui--filter "ambient")
+    (let ((header (emms-ui-albums--header 12)))
+      (should (equal (substring-no-properties header)
+                     " Albums (12 ▲) · ∀ambient"))
+      (should (eq (get-text-property
+                   (string-match-p "∀" header) 'keymap header)
+                  emms-ui-filter-header-map))
+      (should (eq (get-text-property
+                   (string-match-p "∀" header) 'local-map header)
+                  emms-ui-filter-header-map))
+      (should (eq (lookup-key emms-ui-filter-header-map
+                              [header-line down-mouse-1])
+                  'ignore))
+      (should (eq (lookup-key emms-ui-filter-header-map
+                              [header-line mouse-1])
+                  #'emms-ui-clear-filter-at-event)))))
+(ert-deftest emms-ui-filter-header-click-clears-the-clicked-buffer ()
+  (let ((target (generate-new-buffer " *emms-ui-filter-click*")))
+    (unwind-protect
+        (save-window-excursion
+          (set-window-buffer (selected-window) target)
+          (with-current-buffer target
+            (setq-local emms-ui--filter "ambient"
+                        emms-ui--filter-function #'identity))
+          (cl-letf (((symbol-function 'event-start) #'ignore)
+                    ((symbol-function 'posn-window)
+                     (lambda (_) (selected-window)))
+                    ((symbol-function 'emms-ui-refresh) #'ignore))
+            (emms-ui-clear-filter-at-event nil))
+          (with-current-buffer target
+            (should (string-empty-p emms-ui--filter))
+            (should-not emms-ui--filter-function)))
+      (kill-buffer target))))
+(ert-deftest emms-ui-albums-header-click-reverses-the-clicked-buffer ()
+  (let ((target (generate-new-buffer " *emms-ui-sort-click*")))
+    (unwind-protect
+        (save-window-excursion
+          (set-window-buffer (selected-window) target)
+          (with-current-buffer target
+            (setq-local emms-ui-albums--descending nil))
+          (cl-letf (((symbol-function 'event-start) #'ignore)
+                    ((symbol-function 'posn-window)
+                     (lambda (_) (selected-window)))
+                    ((symbol-function 'emms-ui-refresh) #'ignore))
+            (emms-ui-albums-reverse-sort-at-event nil))
+          (with-current-buffer target
+            (should emms-ui-albums--descending)))
+      (kill-buffer target))))
+(ert-deftest emms-ui-now-header-menu-switches-the-clicked-buffer ()
+  (let ((target (generate-new-buffer " *emms-ui-now-menu*")))
+    (unwind-protect
+        (save-window-excursion
+          (set-window-buffer (selected-window) target)
+          (with-current-buffer target
+            (setq-local emms-ui-now--view 'cover))
+          (cl-letf (((symbol-function 'event-start) #'ignore)
+                    ((symbol-function 'posn-window)
+                     (lambda (_) (selected-window)))
+                    ((symbol-function 'x-popup-menu)
+                     (lambda (_event menu)
+                       (should (eq menu emms-ui-now-view-menu))
+                       'metadata))
+                    ((symbol-function 'emms-ui-refresh) #'ignore))
+            (emms-ui-now-playing-menu nil))
+          (with-current-buffer target
+            (should (eq emms-ui-now--view 'metadata))))
+      (kill-buffer target))))
 (ert-deftest emms-ui-grid-album-filter-and-columns ()
-  (let ((track (emms-ui-test-track "/a" 'info-album "Spirited Away"
+  (let ((track (emms-ui-test-track "/a" 'info-title "One Summer's Day"
+                                   'info-album "Spirited Away"
                                    'info-composer "Joe Hisaishi"))
         (cache (make-hash-table :test #'equal))
         filter)
     (puthash "/a" track cache)
     (should (equal (emms-ui--field track 'info-composer) "Joe Hisaishi"))
-    (cl-letf (((symbol-function 'emms-ui-tracks)
+    (cl-letf (((symbol-function 'emms-ui-list)
                (lambda (label predicate) (setq filter (list label predicate)))))
       (with-temp-buffer
         (insert-text-button "Album" 'type 'emms-ui-album-button
@@ -78,11 +158,25 @@
       (cl-letf (((symbol-function 'emms-filters-last-search-cache)
                  (lambda () cache)))
         (with-temp-buffer
-          (emms-ui-tracks-mode)
-          (emms-ui-tracks--refresh)
-          (should (equal emms-ui-tracks--columns '(info-title info-album)))
+          (emms-ui-list-mode)
+          (emms-ui-list--refresh)
+          (should (equal emms-ui-list--columns '(info-title info-album)))
+          (let ((button (next-button (point-min))))
+            (should button)
+            (should (eq (button-type button) 'emms-ui-list-track-button)))
           (should (equal (aref (cadar tabulated-list-entries) 1)
-                         "Spirited Away")))))))
+                         "Spirited Away"))
+          (setq emms-ui--filter "Spirited Away"
+                emms-ui--filter-function
+                (emms-filters-make-filter-fields-search
+                 '(info-album) "Spirited Away"))
+          (emms-ui-list--refresh)
+          (let ((header (nth 2 header-line-format)))
+            (should (string-match-p "∀Spirited Away" header))
+            (should-not (string-match-p "· ∀Spirited Away" header))
+            (should (eq (get-text-property
+                         (string-match-p "∀" header) 'keymap header)
+                        emms-ui-filter-header-map))))))))
 (ert-deftest emms-ui-lyrics-delegates-parsing-to-emms ()
   (let ((track (emms-ui-test-track "/music/Test.mp3"))
         emms-ui-now--track emms-ui-now--lyrics)
@@ -119,7 +213,10 @@
         (setq emms-ui-now--view 'cover)
         (emms-ui-now--render)
         (goto-char (point-min))
-        (should (equal header-line-format emms-ui-now-playing-header))
+        (should (equal (substring-no-properties header-line-format)
+                       " Now Playing · Cover"))
+        (should (eq (get-text-property 1 'keymap header-line-format)
+                    emms-ui-now-header-map))
         (should-not (string-match-p "Now Playing" (buffer-string)))
         (should (text-property-any (point) (line-end-position) 'display 'cover))
         (should-not (string-match-p "│" (buffer-string)))
@@ -129,6 +226,9 @@
                         (playlist . "Playlist view")))
           (setq emms-ui-now--view (car view))
           (emms-ui-now--render)
+          (should (string-suffix-p
+                   (capitalize (symbol-name (car view)))
+                   (substring-no-properties header-line-format)))
           (should (string-match-p (cdr view) (buffer-string))))))))
 (provide 'emms-ui-tests)
 ;;; emms-ui-tests.el ends here
