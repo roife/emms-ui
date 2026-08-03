@@ -7,6 +7,7 @@
 - 专辑封面网格
   - 直接用 `emms-browser-make-sorted-alist` 聚合专辑。
   - 直接用 `emms-browser-get-cover-from-path` 请求 `large` 封面，再按配置尺寸显示。
+  - 使用 Emacs 原生 `cursor-face` 标出键盘焦点。
   - 根据窗口像素宽度实时重排每行专辑数。
   - 支持正则过滤、按专辑／艺术家／年份排序、反向排序。
   - 点击专辑封面进入完整歌曲表格，并附加精确匹配该专辑的 EMMS filter；清除过滤后恢复全部歌曲。
@@ -19,7 +20,7 @@
 - Now Playing
   - 一个 buffer 内提供四个互斥的视图，不再分栏。
   - `c` 显示封面、歌名、专辑、艺术家、进度条和播放控制。
-  - 封面向 EMMS 请求 `large`，通过 [LuciusChen/image-slice](https://github.com/LuciusChen/image-slice) 按逻辑行切片，并根据窗口宽高实时调整尺寸。
+  - 封面向 EMMS 请求 `large`，通过 Emacs 原生图片显示，并根据窗口宽高实时调整尺寸。
   - `m`、`l`、`p` 分别显示完整元信息、同步歌词和当前播放列表。
   - 当前歌词加粗并带 `>`；歌词解析完全使用 `emms-lyrics-read-file`。
   - 播放、暂停、上一首、下一首、seek、随机和列表循环均直接调用 EMMS。
@@ -30,7 +31,6 @@
 
 - Emacs 29.1+
 - EMMS 26+
-- [LuciusChen/image-slice](https://github.com/LuciusChen/image-slice) 0.1.0+
 
 需要先按 EMMS 自己的方式启用 cache、Browser 和播放器。终端 Emacs 可使用文字界面，图片只在 GUI Emacs 中显示。
 `emms-browser-covers` 必须能响应 `large`；EMMS 自带的 `emms-browser-cache-thumbnail` 当前会对该尺寸返回 `nil`，可让用户配置的封面后端提供原图或生成大图。
@@ -38,7 +38,6 @@
 ## 安装
 
 ```elisp
-(add-to-list 'load-path (expand-file-name "~/code/image-slice"))
 (add-to-list 'load-path (expand-file-name "~/code/emms-ui"))
 (require 'emms-ui)
 ```
@@ -103,6 +102,7 @@ Now Playing：
 
 ```elisp
 (setq emms-ui-album-cover-size 220
+      emms-ui-album-focus-width 5
       emms-ui-track-columns
       '(status info-title info-playing-time info-artist
                info-album info-composer play-count)
@@ -119,7 +119,7 @@ make compile
 make test
 ```
 
-`make compile` 会把 byte-compile warning 当作错误。生产代码、测试和视觉夹具的全部 `.el` 文件总行数保持在 1000 行以内。
+`make compile` 会把 byte-compile warning 当作错误。生产代码与测试的全部 `.el` 文件总行数保持在 1000 行以内。
 
 ## License
 

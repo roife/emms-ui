@@ -4,7 +4,7 @@
 ;; Author: emms-ui contributors
 ;; Version: 0.2.0
 ;; Keywords: multimedia, music
-;; Package-Requires: ((emacs "29.1") (emms "26") (image-slice "0.1.0"))
+;; Package-Requires: ((emacs "29.1") (emms "26"))
 
 ;; This file is not part of GNU Emacs.
 
@@ -22,7 +22,6 @@
 (require 'emms-last-played)
 (require 'emms-lyrics)
 (require 'emms-playing-time)
-(require 'image-slice)
 (require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
@@ -32,6 +31,13 @@
 (defcustom emms-ui-album-cover-size 190
   "Square album cover size in pixels."
   :type 'integer)
+(defcustom emms-ui-album-focus-width 5
+  "Width in pixels of the focus border around album covers."
+  :type 'natnum)
+(defface emms-ui-album-focus
+  '((t (:inherit cursor)))
+  "Face used for the focused album cover's border."
+  :group 'emms-ui)
 (defcustom emms-ui-track-columns
   '(status info-title info-playing-time info-artist info-album info-genre)
   "EMMS properties displayed in the track table."
@@ -57,6 +63,8 @@
 (defconst emms-ui-albums-buffer-name "*EMMS UI Albums*")
 (defconst emms-ui-tracks-buffer-name "*EMMS UI Tracks*")
 (defconst emms-ui-now-playing-buffer-name "*EMMS UI Now Playing*")
+(defconst emms-ui-now-playing-header
+  " Now Playing    [c cover] [m metadata] [l lyrics] [p playlist] [q quit]")
 (defconst emms-ui--filter-fields
   '(info-title info-artist info-albumartist info-album info-genre name))
 (defvar-local emms-ui--filter "")
@@ -66,8 +74,17 @@
   "Return TRACK's PROPERTY as display text."
   (format "%s"
           (pcase property
+            ('status
+             (if (eq track (emms-playlist-current-selected-track))
+                 (if emms-player-paused-p "⏸" "▶") ""))
             ('name (emms-track-name track))
             ('info-year (or (emms-track-get-year track) ""))
+            ('info-playing-time
+             (emms-playing-time-format-time
+              (or (emms-track-get track property) 0)))
+            ('last-played
+             (if-let* ((time (emms-track-get track property)))
+                 (emms-last-played-format-date time) ""))
             (_ (emms-track-get track property "")))))
 (defun emms-ui-filter (regexp)
   "Filter the current view with EMMS field search REGEXP."
@@ -87,8 +104,8 @@
   "Refresh the current view, preserving position when PRESERVE-POSITION is non-nil."
   (interactive (list t))
   (funcall emms-ui--refresh-function preserve-position))
-(defun emms-ui--window-resized (_window)
-  "Redraw the current view after its window changes size."
+(defun emms-ui--window-resized (_frame)
+  "Redraw the current view after its frame's windows change size."
   (emms-ui-refresh t))
 ;;;; Albums
 
@@ -136,27 +153,31 @@
       (create-image file nil nil
                     :width emms-ui-album-cover-size
                     :height emms-ui-album-cover-size
+                    :margin emms-ui-album-focus-width
                     :ascent 'center))))
 
 (define-button-type 'emms-ui-album-button
+  'face 'default
+  'cursor-face 'emms-ui-album-focus
   'follow-link t
   'action #'emms-ui-albums-show-tracks)
+
+(defun emms-ui-albums--spacing (index cell-width)
+  "Return display space aligning INDEX within CELL-WIDTH."
+  (propertize " " 'display
+              `(space :align-to ,(+ 2 (* index cell-width)))))
 
 (defun emms-ui-albums--insert-row (albums cell-width text-width)
   "Insert ALBUMS using CELL-WIDTH and TEXT-WIDTH."
   (cl-loop for album in albums for index from 0
            for image = (emms-ui-albums--cover album)
-           do (insert
-               (propertize
-                " " 'display
-                `(space :align-to ,(+ 2 (* index cell-width)))))
+           do (insert (emms-ui-albums--spacing index cell-width))
            do (insert-text-button
                (if image " " "[No cover]")
                'type 'emms-ui-album-button
                'emms-ui-album (cdr album)
                'emms-ui-track (cadr album)
-               'display image
-               'help-echo (format "Open tracks: %s" (car album))))
+               'display image))
   (insert "\n")
   (dolist (property '(info-album info-artist))
     (cl-loop for album in albums for index from 0
@@ -164,10 +185,7 @@
              for value = (if (eq property 'info-album)
                              (car album)
                            (emms-ui--field track property))
-             do (insert
-                 (propertize
-                  " " 'display
-                  `(space :align-to ,(+ 2 (* index cell-width)))))
+             do (insert (emms-ui-albums--spacing index cell-width))
              do (insert
                  (propertize
                   (truncate-string-to-width value text-width nil nil "…")
@@ -230,9 +248,11 @@
   (let* ((window (get-buffer-window (current-buffer) t))
          (char-width (frame-char-width (window-frame window)))
          (gap (* 3 char-width))
+         (cover-size (+ emms-ui-album-cover-size
+                        (* 2 emms-ui-album-focus-width)))
          (columns (max 1 (/ (+ (window-body-width window t) gap)
-                            (+ emms-ui-album-cover-size gap))))
-         (text-width (ceiling emms-ui-album-cover-size char-width))
+                            (+ cover-size gap))))
+         (text-width (ceiling cover-size char-width))
          (cell-width (+ text-width 3))
          (albums (emms-ui-albums--visible))
          (track (and preserve-position
@@ -272,7 +292,10 @@
 (define-derived-mode emms-ui-albums-mode special-mode "EMMS-Albums"
   "Major mode for the responsive EMMS album grid."
   (setq-local truncate-lines t
+              cursor-type nil
+              cursor-in-non-selected-windows nil
               emms-ui--refresh-function #'emms-ui-albums--render)
+  (cursor-face-highlight-mode 1)
   (add-hook 'window-size-change-functions #'emms-ui--window-resized nil t))
 
 ;;;###autoload
@@ -295,19 +318,6 @@
     (last-played "Last Played" 13) (name "Path" 45)))
 (defvar-local emms-ui-tracks--visible nil)
 (defvar-local emms-ui-tracks--columns nil)
-
-(defun emms-ui-tracks--display-value (track property)
-  "Format TRACK's PROPERTY for the table."
-  (pcase property
-    ('status (if (eq track (emms-playlist-current-selected-track))
-                 (if emms-player-paused-p "⏸" "▶") ""))
-    ('info-playing-time
-     (emms-playing-time-format-time
-      (or (emms-track-get track property) 0)))
-    ('last-played
-     (if-let* ((time (emms-track-get track property)))
-         (emms-last-played-format-date time) ""))
-    (_ (emms-ui--field track property))))
 
 (defun emms-ui-tracks--less (property a b)
   "Compare table entries A and B by PROPERTY."
@@ -352,8 +362,7 @@
                    (vconcat
                     (mapcar
                      (lambda (property)
-                       (let ((value (emms-ui-tracks--display-value
-                                     track property)))
+                       (let ((value (emms-ui--field track property)))
                          (if (eq track selected)
                              (propertize value 'face 'bold)
                            value)))
@@ -475,12 +484,9 @@
   "Insert TRACK metadata from EMMS into the current buffer."
   (insert (propertize "Metadata\n\n" 'face 'bold))
   (dolist (entry emms-ui-now-playing-metadata)
-    (when-let* ((raw (emms-track-get track (cdr entry))))
+    (when (emms-track-get track (cdr entry))
       (insert (propertize (concat (car entry) ": ") 'face 'shadow)
-              (pcase (cdr entry)
-                ('info-playing-time (emms-playing-time-format-time raw))
-                ('last-played (emms-last-played-format-date raw))
-                (_ (format "%s" raw)))
+              (emms-ui--field track (cdr entry))
               "\n"))))
 
 (defun emms-ui-now--lyrics (track)
@@ -543,26 +549,21 @@
              do (insert "\n"))))
 
 (defun emms-ui-now--cover (track window width max-rows)
-  "Return TRACK artwork spanning at most MAX-ROWS in WIDTH of WINDOW."
+  "Return centered TRACK artwork fitting MAX-ROWS in WIDTH of WINDOW."
   (when (display-graphic-p)
     (when-let* ((file (emms-browser-get-cover-from-path
                        (emms-track-name track) 'large)))
       (let* ((char-width (frame-char-width (window-frame window)))
-             (row-height (image-slice-default-font-height window))
-             (target (min emms-ui-now-playing-cover-max-size
-                          (* (- width 2) char-width)
-                          (* max-rows row-height)))
-             (count (max 1 (min max-rows
-                                (round target row-height))))
-             (rows (make-list count ""))
-             (layout (image-slice-measure-row-metrics
-                      rows row-height window))
-             (size (image-slice-source-height layout))
+             (row-height (window-default-font-height window))
+             (size (max 1
+                        (min emms-ui-now-playing-cover-max-size
+                             (* (max 1 (- width 2)) char-width)
+                             (* (max 1 max-rows) row-height))))
              (image (create-image file nil nil :width size :height size))
              (prefix (make-string
                       (max 0 (/ (- width (ceiling size char-width)) 2))
                       ?\s)))
-        (cons prefix (image-slice-rows image layout))))))
+        (concat prefix (propertize " " 'display image))))))
 
 (defun emms-ui-now--progress (track width)
   "Return TRACK's interactive progress bar in WIDTH."
@@ -632,15 +633,12 @@
 (defun emms-ui-now--cover-lines (track width)
   "Return song information and controls for TRACK in WIDTH."
   (append
-   (mapcar (lambda (line) (emms-ui-now--center line width 'bold))
-           (string-lines
-            (string-fill (emms-ui--field track 'info-title) width)))
-   (mapcar (lambda (line) (emms-ui-now--center line width))
-           (string-lines
-            (string-fill (emms-ui--field track 'info-album) width)))
-   (mapcar (lambda (line) (emms-ui-now--center line width 'shadow))
-           (string-lines
-            (string-fill (emms-ui--field track 'info-artist) width)))
+   (cl-loop for (property face)
+            in '((info-title bold) (info-album nil) (info-artist shadow))
+            append
+            (mapcar (lambda (line) (emms-ui-now--center line width face))
+                    (string-lines
+                     (string-fill (emms-ui--field track property) width))))
    '(:progress)
    (list (emms-ui-now--controls width))))
 
@@ -652,21 +650,17 @@
          (position (and preserve-position (point)))
          (inhibit-read-only t))
     (erase-buffer)
-    (insert (propertize
-             "Now Playing    [c cover] [m metadata] [l lyrics] [p playlist] [q quit]\n\n"
-             'face 'shadow))
     (setq emms-ui-now--progress-start nil emms-ui-now--progress-end nil)
-    (pcase emms-ui-now--view
-      ('cover
-       (if track
+    (if (or track (eq emms-ui-now--view 'playlist))
+        (pcase emms-ui-now--view
+          ('cover
            (let* ((lines (emms-ui-now--cover-lines track width))
                   (cover (emms-ui-now--cover
                           track window width
                           (max 1 (- (window-body-height window)
-                                    2 (length lines))))))
+                                    (length lines))))))
              (if cover
-                 (dolist (slice (cdr cover))
-                   (insert (car cover) slice (image-slice-newline)))
+                 (insert cover "\n")
                (insert (emms-ui-now--center "[No cover]" width 'shadow) "\n"))
              (dolist (line lines)
                (if (eq line :progress)
@@ -675,15 +669,11 @@
                      (insert (emms-ui-now--progress track width))
                      (setq emms-ui-now--progress-end (copy-marker (point))))
                  (insert line))
-               (insert "\n")))
-         (insert "Nothing is selected.\n")))
-      ('metadata
-       (if track (emms-ui-now--metadata track)
-         (insert "Nothing is selected.\n")))
-      ('lyrics
-       (if track (emms-ui-now--insert-lyrics track)
-         (insert "Nothing is selected.\n")))
-      ('playlist (emms-ui-now--playlist)))
+               (insert "\n"))))
+          ('metadata (emms-ui-now--metadata track))
+          ('lyrics (emms-ui-now--insert-lyrics track))
+          ('playlist (emms-ui-now--playlist)))
+      (insert "Nothing is selected.\n"))
     (goto-char (min (or position (point-min)) (point-max)))))
 
 (defun emms-ui-now--update-progress ()
@@ -738,6 +728,7 @@
 (define-derived-mode emms-ui-now-playing-mode special-mode "EMMS-Now"
   "Major mode for the EMMS Now Playing page."
   (setq-local truncate-lines nil line-spacing 0
+              header-line-format emms-ui-now-playing-header
               emms-ui--refresh-function #'emms-ui-now--render)
   (add-hook 'window-size-change-functions #'emms-ui--window-resized nil t)
   (add-hook 'kill-buffer-hook #'emms-ui-now--cancel-timer nil t))
@@ -765,8 +756,8 @@
       (with-current-buffer buffer (emms-ui-refresh t)))))
 
 (dolist (hook '(emms-player-started-hook emms-player-paused-hook
-					                     emms-player-stopped-hook emms-player-finished-hook
-					                     emms-playlist-selection-changed-hook))
+                emms-player-stopped-hook emms-player-finished-hook
+                emms-playlist-selection-changed-hook))
   (add-hook hook #'emms-ui--player-event))
 
 (defvar-keymap emms-ui-command-map

@@ -1,7 +1,6 @@
 EMACS ?= emacs
 EMMS_DIR ?= $(HOME)/.emacs.d/straight/build/emms
-IMAGE_SLICE_DIR ?= $(HOME)/code/image-slice
-LOAD_PATH = -L . -L $(EMMS_DIR) -L $(IMAGE_SLICE_DIR)
+LOAD_PATH = -L . -L $(EMMS_DIR)
 SOURCES = emms-ui.el
 
 .PHONY: test compile clean
