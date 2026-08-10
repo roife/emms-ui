@@ -99,29 +99,29 @@
   (setq emms-ui--filter "" emms-ui--filter-function nil)
   (emms-ui-refresh))
 (defun emms-ui-clear-filter-at-event (event)
-  "Clear the filter in the header-line window clicked by mouse EVENT."
+  "Clear the filter in the mode-line window clicked by mouse EVENT."
   (interactive "e")
   (with-current-buffer
       (window-buffer (posn-window (event-start event)))
     (emms-ui-clear-filter)))
-(defvar-keymap emms-ui-filter-header-map
-  :doc "Keymap for clearing an EMMS UI filter from a header line."
-  "<header-line> <down-mouse-1>" #'ignore
-  "<header-line> <mouse-1>" #'emms-ui-clear-filter-at-event
+(defvar-keymap emms-ui-filter-mode-line-map
+  :doc "Keymap for clearing an EMMS UI filter from the mode line."
+  "<mode-line> <down-mouse-1>" #'ignore
+  "<mode-line> <mouse-1>" #'emms-ui-clear-filter-at-event
   "<follow-link>" 'mouse-face)
-(defun emms-ui--filter-header (&optional separator)
-  "Return the clickable current filter for a header line, or nil.
-Prefix it with a separator when SEPARATOR is non-nil."
+(defun emms-ui--filter-mode-line ()
+  "Return the clickable current filter for `mode-line-process', or nil."
   (unless (string-empty-p emms-ui--filter)
-    (propertize (format (if separator " · ∀%s" "∀%s")
-                        emms-ui--filter)
+    (propertize (concat "/" emms-ui--filter)
                 'help-echo "Click to clear filter"
-                'mouse-face 'header-line-highlight
-                'keymap emms-ui-filter-header-map
-                'local-map emms-ui-filter-header-map)))
+                'mouse-face 'mode-line-highlight
+                'keymap emms-ui-filter-mode-line-map
+                'local-map emms-ui-filter-mode-line-map)))
 (defun emms-ui-refresh (&optional preserve-position)
   "Refresh the current view, preserving position when PRESERVE-POSITION is non-nil."
   (interactive (list t))
+  (setq-local mode-line-process (emms-ui--filter-mode-line))
+  (force-mode-line-update)
   (funcall emms-ui--refresh-function preserve-position))
 (defun emms-ui--window-resized (_frame)
   "Redraw the current view after its frame's windows change size."
@@ -283,8 +283,7 @@ Prefix it with a separator when SEPARATOR is non-nil."
                       'mouse-face 'header-line-highlight
                       'keymap emms-ui-albums-sort-header-map
                       'local-map emms-ui-albums-sort-header-map)
-          ")"
-          (emms-ui--filter-header t)))
+          ")"))
 
 (defun emms-ui-albums--render (&optional preserve-position)
   "Render the album grid, preserving point when PRESERVE-POSITION is non-nil."
@@ -378,20 +377,17 @@ Prefix it with a separator when SEPARATOR is non-nil."
 
 (defun emms-ui-list--format (property)
   "Return one `tabulated-list-format' entry for PROPERTY."
-  (if (eq property 'filter)
-      (let ((label (emms-ui--filter-header)))
-        (list label (string-width label) nil))
-    (pcase-let ((`(,_ ,label ,width)
-                 (or (assq property emms-ui--column-specs)
-                     (list property
-                           (capitalize
-                            (string-replace
-                             "-" " " (string-remove-prefix
-                                      "info-" (symbol-name property))))
-                           18))))
-      (list label width
-            (unless (eq property 'status)
-              (apply-partially #'emms-ui-list--less property))))))
+  (pcase-let ((`(,_ ,label ,width)
+               (or (assq property emms-ui--column-specs)
+                   (list property
+                         (capitalize
+                          (string-replace
+                           "-" " " (string-remove-prefix
+                                    "info-" (symbol-name property))))
+                         18))))
+    (list label width
+          (unless (eq property 'status)
+            (apply-partially #'emms-ui-list--less property)))))
 
 (defun emms-ui-list--refresh (&optional preserve-position)
   "Refresh the song list, preserving its row when PRESERVE-POSITION is non-nil."
@@ -399,9 +395,7 @@ Prefix it with a separator when SEPARATOR is non-nil."
          (tracks (if emms-ui--filter-function
                      (seq-filter emms-ui--filter-function tracks)
                    tracks))
-         (columns (if (string-empty-p emms-ui--filter)
-                      emms-ui-list--columns
-                    (cons 'filter emms-ui-list--columns)))
+         (columns emms-ui-list--columns)
          (selected (emms-playlist-current-selected-track)))
     (setq emms-ui-list--visible tracks
           tabulated-list-format
@@ -414,8 +408,7 @@ Prefix it with a separator when SEPARATOR is non-nil."
                    (vconcat
                     (mapcar
                      (lambda (property)
-                       (let ((value (if (eq property 'filter) ""
-                                      (emms-ui--field track property))))
+                       (let ((value (emms-ui--field track property)))
                          (when (eq track selected)
                            (setq value (propertize value 'face 'bold)))
                          (if (and (eq property 'info-title)
@@ -571,7 +564,7 @@ Prefix it with a separator when SEPARATOR is non-nil."
 
 (defun emms-ui-now--metadata (track)
   "Insert TRACK metadata from EMMS into the current buffer."
-  (insert (propertize "Metadata\n\n" 'face 'bold))
+  (insert "\n\n")
   (dolist (entry emms-ui-now-playing-metadata)
     (when (emms-track-get track (cdr entry))
       (insert (propertize (concat (car entry) ": ") 'face 'shadow)

@@ -50,7 +50,8 @@ In the Albums and song-list views:
 - Press `/` and enter an Emacs regular expression to filter the library.
 - Filters match the title, artist, album artist, album, genre, and file name fields.
 - Press `C-c C-k` to clear the filter.
-- Click the filter label in the header line to clear it.
+- The active filter appears as `/filter` after the mode name in the mode line;
+  click it to clear the filter.
 
 ## Albums view
 
@@ -80,7 +81,7 @@ Click the `▲` or `▼` indicator in the header line to reverse the sort order.
 | `C` | Choose the columns for the current list. |
 | `N` | Open Now Playing. |
 
-The initial columns are controlled by `emms-ui-track-columns`. When a filter is active, its label appears in the list header and can be clicked to clear the filter.
+The initial columns are controlled by `emms-ui-track-columns`.
 
 ## Now Playing
 

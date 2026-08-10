@@ -72,20 +72,8 @@
     (setq emms-ui--filter "ambient")
     (let ((header (emms-ui-albums--header 12)))
       (should (equal (substring-no-properties header)
-                     " Albums (12 ▲) · ∀ambient"))
-      (should (eq (get-text-property
-                   (string-match-p "∀" header) 'keymap header)
-                  emms-ui-filter-header-map))
-      (should (eq (get-text-property
-                   (string-match-p "∀" header) 'local-map header)
-                  emms-ui-filter-header-map))
-      (should (eq (lookup-key emms-ui-filter-header-map
-                              [header-line down-mouse-1])
-                  'ignore))
-      (should (eq (lookup-key emms-ui-filter-header-map
-                              [header-line mouse-1])
-                  #'emms-ui-clear-filter-at-event)))))
-(ert-deftest emms-ui-filter-header-click-clears-the-clicked-buffer ()
+                     " Albums (12 ▲)")))))
+(ert-deftest emms-ui-filter-mode-line-click-clears-the-clicked-buffer ()
   (let ((target (generate-new-buffer " *emms-ui-filter-click*")))
     (unwind-protect
         (save-window-excursion
@@ -101,7 +89,13 @@
           (with-current-buffer target
             (should (string-empty-p emms-ui--filter))
             (should-not emms-ui--filter-function)))
-      (kill-buffer target))))
+      (kill-buffer target)))
+  (should (eq (lookup-key emms-ui-filter-mode-line-map
+                          [mode-line down-mouse-1])
+              'ignore))
+  (should (eq (lookup-key emms-ui-filter-mode-line-map
+                          [mode-line mouse-1])
+              #'emms-ui-clear-filter-at-event)))
 (ert-deftest emms-ui-albums-header-click-reverses-the-clicked-buffer ()
   (let ((target (generate-new-buffer " *emms-ui-sort-click*")))
     (unwind-protect
@@ -170,13 +164,16 @@
                 emms-ui--filter-function
                 (emms-filters-make-filter-fields-search
                  '(info-album) "Spirited Away"))
-          (emms-ui-list--refresh)
+          (emms-ui-refresh)
           (let ((header (nth 2 header-line-format)))
-            (should (string-match-p "∀Spirited Away" header))
-            (should-not (string-match-p "· ∀Spirited Away" header))
-            (should (eq (get-text-property
-                         (string-match-p "∀" header) 'keymap header)
-                        emms-ui-filter-header-map))))))))
+            (should-not (string-match-p "Spirited Away" header))
+            (should-not (string-match-p "∀" header)))
+          (should (equal (substring-no-properties mode-line-process)
+                         "/Spirited Away"))
+          (should (eq (get-text-property 0 'keymap mode-line-process)
+                      emms-ui-filter-mode-line-map))
+          (emms-ui-clear-filter)
+          (should-not mode-line-process))))))
 (ert-deftest emms-ui-lyrics-delegates-parsing-to-emms ()
   (let ((track (emms-ui-test-track "/music/Test.mp3"))
         emms-ui-now--track emms-ui-now--lyrics)
@@ -185,7 +182,8 @@
       (should (equal (emms-ui-now--lyrics track) '((1 . "Line")))))
     (with-temp-buffer (emms-ui-now-playing-mode)
       (let ((inhibit-read-only t)) (emms-ui-now--metadata track))
-      (should (string-match-p "Metadata" (buffer-string)))
+      (should (string-prefix-p "\n\n" (buffer-string)))
+      (should-not (string-match-p "Metadata" (buffer-string)))
       (cl-letf (((symbol-function 'emms-ui-refresh) #'ignore))
         (dolist (binding '((?c . cover) (?m . metadata)
                            (?l . lyrics) (?p . playlist)))
