@@ -268,12 +268,22 @@
   "<header-line> <mouse-1>" #'emms-ui-albums-reverse-sort-at-event
   "<follow-link>" 'mouse-face)
 
+(defun emms-ui-albums-next (&optional count)
+  "Move forward COUNT albums without wrapping."
+  (interactive "p")
+  (forward-button (or count 1) nil t t))
+
+(defun emms-ui-albums-previous (&optional count)
+  "Move backward COUNT albums without wrapping."
+  (interactive "p")
+  (backward-button (or count 1) nil t t))
+
 (defun emms-ui-albums--move-row (count)
   "Move COUNT rows in the album grid."
   (let ((step (* count emms-ui-albums--columns)))
     (if (> step 0)
-        (forward-button step t t)
-      (backward-button (- step) t t))))
+        (forward-button step nil t t)
+      (backward-button (- step) nil t t))))
 
 (defun emms-ui-albums--header (count)
   "Return the Albums header for COUNT visible albums."
@@ -318,8 +328,8 @@
   :parent special-mode-map
   "<header-line> <down-mouse-1>" #'ignore
   "RET" #'emms-ui-albums-play
-  "n" #'forward-button "p" #'backward-button
-  "<right>" #'forward-button "<left>" #'backward-button
+  "n" #'emms-ui-albums-next "p" #'emms-ui-albums-previous
+  "<right>" #'emms-ui-albums-next "<left>" #'emms-ui-albums-previous
   "<down>" (lambda () (interactive) (emms-ui-albums--move-row 1))
   "<up>" (lambda () (interactive) (emms-ui-albums--move-row -1))
   "a" #'emms-ui-albums-add "v" #'emms-ui-albums-show-list
