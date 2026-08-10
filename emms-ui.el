@@ -343,6 +343,14 @@
   (setq-local truncate-lines t
               cursor-type nil
               cursor-in-non-selected-windows nil
+              ;; A cover row is much taller than a normal text row.  Keep
+              ;; point motion from recentering the window or reserving the
+              ;; user's global text-line scroll margin around that row.
+              scroll-margin 0
+              scroll-conservatively 101
+              scroll-up-aggressively nil
+              scroll-down-aggressively nil
+              auto-window-vscroll t
               emms-ui--refresh-function #'emms-ui-albums--render)
   (cursor-face-highlight-mode 1)
   (add-hook 'window-size-change-functions #'emms-ui--window-resized nil t))
@@ -822,6 +830,11 @@
 (define-derived-mode emms-ui-now-playing-mode special-mode "EMMS-Now"
   "Major mode for the EMMS Now Playing page."
   (setq-local truncate-lines nil line-spacing 0
+              scroll-margin 0
+              scroll-conservatively 101
+              scroll-up-aggressively nil
+              scroll-down-aggressively nil
+              auto-window-vscroll t
               header-line-format (emms-ui-now--header)
               emms-ui--refresh-function #'emms-ui-now--render)
   (add-hook 'window-size-change-functions #'emms-ui--window-resized nil t)
