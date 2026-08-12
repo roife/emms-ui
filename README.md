@@ -81,7 +81,13 @@ Click the `▲` or `▼` indicator in the header line to reverse the sort order.
 | `C` | Choose the columns for the current list. |
 | `N` | Open Now Playing. |
 
-The initial columns are controlled by `emms-ui-track-columns`.
+The initial columns and their left-to-right order are controlled by
+`emms-ui-track-columns`.  The track number (`info-tracknumber`) is shown first
+by default.
+
+Opening the song list loads missing or stale metadata while retaining valid
+cached metadata.  Use `C-u M-x emms-ui-list` to force metadata to be reread for
+every cached track.
 
 ## Now Playing
 
@@ -108,7 +114,7 @@ Customize the package with `M-x customize-group RET emms-ui RET`, or set the opt
 (setq emms-ui-album-cover-size 220
       emms-ui-album-focus-width 5
       emms-ui-track-columns
-      '(status info-title info-playing-time info-artist
+      '(info-tracknumber status info-title info-playing-time info-artist
                info-album info-genre)
       emms-ui-now-playing-cover-max-size 640
       emms-ui-now-playing-default-view 'cover)

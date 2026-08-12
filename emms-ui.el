@@ -19,6 +19,8 @@
 (require 'button)
 (require 'cl-lib)
 (require 'emms-browser)
+(require 'emms-cache)
+(require 'emms-info)
 (require 'emms-last-played)
 (require 'emms-lyrics)
 (require 'emms-playing-time)
@@ -39,8 +41,9 @@
   "Face used for the focused album cover's border."
   :group 'emms-ui)
 (defcustom emms-ui-track-columns
-  '(status info-title info-playing-time info-artist info-album info-genre)
-  "EMMS properties displayed in the song list."
+  '(info-tracknumber status info-title info-playing-time
+                     info-artist info-album info-genre)
+  "EMMS properties displayed in the song list, in display order."
   :type '(repeat symbol))
 (defcustom emms-ui-now-playing-default-view 'cover
   "Initial Now Playing view."
@@ -501,14 +504,17 @@
               tabulated-list-padding 1))
 
 ;;;###autoload
-(defun emms-ui-list (&optional filter-label filter-function)
-  "Open the song list, optionally applying FILTER-FUNCTION labeled FILTER-LABEL."
-  (interactive)
+(defun emms-ui-list (&optional filter-label filter-function force-metadata)
+  "Open the song list, optionally applying FILTER-FUNCTION labeled FILTER-LABEL.
+Sync missing or stale track metadata before displaying the list.  When
+FORCE-METADATA is non-nil, reread metadata for every cached track."
+  (interactive (list nil nil current-prefix-arg))
   (switch-to-buffer (get-buffer-create emms-ui-list-buffer-name))
   (unless (derived-mode-p 'emms-ui-list-mode) (emms-ui-list-mode))
   (when filter-function
     (setq emms-ui--filter filter-label
           emms-ui--filter-function filter-function))
+  (emms-cache-sync force-metadata)
   (emms-ui-refresh))
 
 ;;;; Now Playing
@@ -862,10 +868,20 @@
                 ((get-buffer-window buffer t)))
       (with-current-buffer buffer (emms-ui-refresh t)))))
 
+(defun emms-ui--metadata-event (&rest _)
+  "Refresh visible views after EMMS finishes loading track metadata."
+  (dolist (name (list emms-ui-albums-buffer-name
+                      emms-ui-list-buffer-name
+                      emms-ui-now-playing-buffer-name))
+    (when-let* ((buffer (get-buffer name))
+                ((get-buffer-window buffer t)))
+      (with-current-buffer buffer (emms-ui-refresh t)))))
+
 (dolist (hook '(emms-player-started-hook emms-player-paused-hook
                 emms-player-stopped-hook emms-player-finished-hook
                 emms-playlist-selection-changed-hook))
   (add-hook hook #'emms-ui--player-event))
+(add-hook 'emms-info-init-done-hook #'emms-ui--metadata-event)
 
 ;;;###autoload
 (defalias 'emms-ui #'emms-ui-albums "Open the primary EMMS album view.")

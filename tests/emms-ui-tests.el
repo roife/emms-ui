@@ -10,7 +10,8 @@
 (ert-deftest emms-ui-list-replaces-the-tracks-command ()
   (should (fboundp 'emms-ui-list))
   (should-not (fboundp 'emms-ui-tracks))
-  (should (equal emms-ui-list-buffer-name "*EMMS UI List*")))
+  (should (equal emms-ui-list-buffer-name "*EMMS UI List*"))
+  (should (eq (car emms-ui-track-columns) 'info-tracknumber)))
 (ert-deftest emms-ui-groups-albums-with-emms-natural-order ()
   (let* ((two (emms-ui-test-track "/m/02" 'info-album "Album"
                                   'info-title "Two" 'info-tracknumber "2"))
@@ -193,6 +194,36 @@
                       emms-ui-filter-mode-line-map))
           (emms-ui-clear-filter)
           (should-not mode-line-process))))))
+(ert-deftest emms-ui-metadata-completion-refreshes-visible-views ()
+  (let* ((names (list emms-ui-albums-buffer-name
+                      emms-ui-list-buffer-name
+                      emms-ui-now-playing-buffer-name))
+         (buffers (mapcar #'get-buffer-create names))
+         refreshed)
+    (unwind-protect
+        (cl-letf (((symbol-function 'get-buffer-window)
+                   (lambda (&rest _) (selected-window)))
+                  ((symbol-function 'emms-ui-refresh)
+                   (lambda (preserve-position)
+                     (push (cons (buffer-name) preserve-position) refreshed))))
+          (emms-ui--metadata-event)
+          (should (equal (nreverse refreshed)
+                         (mapcar (lambda (name) (cons name t)) names)))
+          (should (memq #'emms-ui--metadata-event
+                        emms-info-init-done-hook)))
+      (mapc #'kill-buffer buffers))))
+(ert-deftest emms-ui-list-syncs-metadata-and-honors-force ()
+  (let (sync-arguments)
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'emms-cache-sync)
+                     (lambda (force) (push force sync-arguments)))
+                    ((symbol-function 'emms-ui-refresh) #'ignore))
+            (emms-ui-list)
+            (emms-ui-list nil nil t)
+            (should (equal (reverse sync-arguments) '(nil t)))))
+      (when-let* ((buffer (get-buffer emms-ui-list-buffer-name)))
+        (kill-buffer buffer)))))
 (ert-deftest emms-ui-lyrics-delegates-parsing-to-emms ()
   (let ((track (emms-ui-test-track "/music/Test.mp3"))
         emms-ui-now--track emms-ui-now--lyrics)
