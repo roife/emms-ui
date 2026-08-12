@@ -85,9 +85,9 @@ The initial columns and their left-to-right order are controlled by
 `emms-ui-track-columns`.  The track number (`info-tracknumber`) is shown first
 by default.
 
-Opening the song list loads missing or stale metadata while retaining valid
-cached metadata.  Use `C-u M-x emms-ui-list` to force metadata to be reread for
-every cached track.
+Opening the song list loads metadata missing from its displayed columns and
+updates stale files, while retaining valid cached metadata.  Use
+`C-u M-x emms-ui-list` to force metadata to be reread for every cached track.
 
 ## Now Playing
 

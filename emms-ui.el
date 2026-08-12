@@ -45,6 +45,15 @@
                      info-artist info-album info-genre)
   "EMMS properties displayed in the song list, in display order."
   :type '(repeat symbol))
+
+(defvar emms-info-exiftool-field-map)
+(with-eval-after-load 'emms-info-exiftool
+  ;; Recent EMMS display code understands release and original dates, but the
+  ;; ExifTool reader's default map only includes the legacy Year field.
+  (dolist (mapping '((info-date . ContentCreateDate)
+                     (info-originaldate . OriginalDate)
+                     (info-originalyear . OriginalYear)))
+    (add-to-list 'emms-info-exiftool-field-map mapping)))
 (defcustom emms-ui-now-playing-default-view 'cover
   "Initial Now Playing view."
   :type '(choice (const cover) (const metadata)
@@ -498,6 +507,23 @@
                    (mapconcat #'symbol-name emms-ui-list--columns ","))))
     (emms-ui-refresh)))
 
+(defun emms-ui-list--metadata-missing-p (track)
+  "Return non-nil when TRACK lacks metadata for a displayed column."
+  (seq-some
+   (lambda (property)
+     (and (string-prefix-p "info-" (symbol-name property))
+          (string-empty-p (emms-ui--field track property))))
+   emms-ui-list--columns))
+
+(defun emms-ui-list--sync-metadata (force)
+  "Sync List metadata, rereading every cached track when FORCE is non-nil."
+  (emms-cache-sync force)
+  (unless force
+    (dolist (track (hash-table-values (emms-filters-last-search-cache)))
+      (when (and (emms-track-file-p track)
+                 (emms-ui-list--metadata-missing-p track))
+        (emms-info-initialize-track track t)))))
+
 (defvar-keymap emms-ui-list-mode-map
   :parent tabulated-list-mode-map
   "RET" #'emms-ui-list-play "a" #'emms-ui-list-add
@@ -523,7 +549,7 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
   (when filter-function
     (setq emms-ui--filter filter-label
           emms-ui--filter-function filter-function))
-  (emms-cache-sync force-metadata)
+  (emms-ui-list--sync-metadata force-metadata)
   (emms-ui-refresh))
 
 ;;;; Now Playing
@@ -685,19 +711,22 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
   (let* ((duration (or (emms-track-get track 'info-playing-time) 0))
          (time (min duration (max 0 (floor emms-playing-time))))
          (bar-width (max 8 (- width 16)))
-         (filled (if (> duration 0)
-                     (round (* bar-width time) duration) 0)))
+         (playhead (if (> duration 0)
+                       (round (* (1- bar-width) time) duration) 0)))
     (concat
      (emms-playing-time-format-time time) " "
      (apply #'concat
             (cl-loop for index from 0 below bar-width
                      collect
                      (propertize
-                      (if (< index filled) "━" "─")
-                      'face (if (< index filled) 'success 'shadow)
+                      (cond ((< index playhead) "━")
+                            ((= index playhead) "|")
+                            (t "─"))
+                      'face (if (<= index playhead) 'success 'shadow)
                       'mouse-face 'highlight
                       'keymap emms-ui-now-progress-map
-                      'emms-ui-seek-fraction (/ (float (1+ index)) bar-width))))
+                      'emms-ui-seek-fraction
+                      (/ (float index) (1- bar-width)))))
      " " (emms-playing-time-format-time duration))))
 
 (defun emms-ui-now-playing-seek ()
