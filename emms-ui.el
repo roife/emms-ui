@@ -288,6 +288,16 @@
         (forward-button step nil t t)
       (backward-button (- step) nil t t))))
 
+(defun emms-ui-albums-down (&optional count)
+  "Move down COUNT rows in the album grid without wrapping."
+  (interactive "p")
+  (emms-ui-albums--move-row (or count 1)))
+
+(defun emms-ui-albums-up (&optional count)
+  "Move up COUNT rows in the album grid without wrapping."
+  (interactive "p")
+  (emms-ui-albums--move-row (- (or count 1))))
+
 (defun emms-ui-albums--header (count)
   "Return the Albums header for COUNT visible albums."
   (concat (format " Albums (%d " count)
@@ -333,8 +343,7 @@
   "RET" #'emms-ui-albums-play
   "n" #'emms-ui-albums-next "p" #'emms-ui-albums-previous
   "<right>" #'emms-ui-albums-next "<left>" #'emms-ui-albums-previous
-  "<down>" (lambda () (interactive) (emms-ui-albums--move-row 1))
-  "<up>" (lambda () (interactive) (emms-ui-albums--move-row -1))
+  "<down>" #'emms-ui-albums-down "<up>" #'emms-ui-albums-up
   "a" #'emms-ui-albums-add "v" #'emms-ui-albums-show-list
   "/" #'emms-ui-filter "C-c C-k" #'emms-ui-clear-filter
   "s" #'emms-ui-albums-sort "S" #'emms-ui-albums-reverse-sort

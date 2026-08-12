@@ -81,6 +81,11 @@
     (should (equal (button-label (button-at (point))) "Last"))
     (emms-ui-albums-next)
     (should (equal (button-label (button-at (point))) "Last"))))
+(ert-deftest emms-ui-album-arrow-keys-use-named-row-commands ()
+  (should (eq (keymap-lookup emms-ui-albums-mode-map "<down>")
+              #'emms-ui-albums-down))
+  (should (eq (keymap-lookup emms-ui-albums-mode-map "<up>")
+              #'emms-ui-albums-up)))
 (ert-deftest emms-ui-headers-show-state-without-key-hints ()
   (with-temp-buffer
     (setq emms-ui-albums--descending nil emms-ui--filter "")
