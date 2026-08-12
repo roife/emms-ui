@@ -40,6 +40,10 @@
   '((t (:inherit cursor)))
   "Face used for the focused album cover's border."
   :group 'emms-ui)
+(defface emms-ui-now-playing-active
+  '((t (:inverse-video t)))
+  "Face used for active Now Playing mode controls."
+  :group 'emms-ui)
 (defcustom emms-ui-track-columns
   '(info-tracknumber status info-title info-playing-time
                      info-artist info-album info-genre)
@@ -746,7 +750,22 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
   "Toggle EMMS playlist repeat mode and redraw."
   (interactive)
   (emms-toggle-repeat-playlist)
+  (when emms-repeat-playlist
+    (with-current-emms-playlist (setq emms-repeat-track nil)))
   (emms-ui-refresh t))
+
+(defun emms-ui-now-playing-toggle-repeat-track ()
+  "Toggle EMMS current-track repeat mode and redraw."
+  (interactive)
+  (with-current-emms-playlist
+    (emms-toggle-repeat-track)
+    (when emms-repeat-track (setq emms-repeat-playlist nil)))
+  (emms-ui-refresh t))
+
+(defun emms-ui-now--repeat-track-p ()
+  "Return non-nil when the current EMMS playlist repeats its track."
+  (and (buffer-live-p emms-playlist-buffer)
+       (buffer-local-value 'emms-repeat-track emms-playlist-buffer)))
 
 (defvar-keymap emms-ui-now-progress-map
   "RET" #'emms-ui-now-playing-seek
@@ -758,19 +777,23 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
 (defun emms-ui-now--controls (width)
   "Return centered EMMS playback controls in WIDTH."
   (with-temp-buffer
-    (insert (make-string (max 0 (/ (- width 17) 2)) ?\s))
+    (insert (make-string (max 0 (/ (- width 21) 2)) ?\s))
     (dolist (control
-             `(("⤨" ,#'emms-ui-now-playing-toggle-random ,emms-random-playlist)
+             `(("⤨" ,#'emms-ui-now-playing-toggle-random
+                ,(and emms-random-playlist 'emms-ui-now-playing-active))
                ("◀" ,#'emms-previous nil)
                (,(if (and emms-player-playing-p (not emms-player-paused-p))
-                     "⏸" "▶") ,#'emms-pause t)
+                     "⏸" "▶") ,#'emms-pause bold)
                ("▶" ,#'emms-next nil)
                ("↻" ,#'emms-ui-now-playing-toggle-repeat
-                ,emms-repeat-playlist)))
+                ,(and emms-repeat-playlist 'emms-ui-now-playing-active))
+               ("↻¹" ,#'emms-ui-now-playing-toggle-repeat-track
+                ,(and (emms-ui-now--repeat-track-p)
+                      'emms-ui-now-playing-active))))
       (insert-text-button
        (car control) 'type 'emms-ui-button
        'emms-ui-command (cadr control)
-       'face (and (caddr control) 'bold))
+       'face (caddr control))
       (insert "  "))
     (buffer-string)))
 
@@ -867,6 +890,7 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
   "<" #'emms-previous ">" #'emms-next
   "r" #'emms-ui-now-playing-toggle-random
   "R" #'emms-ui-now-playing-toggle-repeat
+  "t" #'emms-ui-now-playing-toggle-repeat-track
   "c" #'emms-ui-now-playing-view "m" #'emms-ui-now-playing-view
   "l" #'emms-ui-now-playing-view "p" #'emms-ui-now-playing-view
   "g" #'emms-ui-refresh "q" #'emms-ui-now-playing-quit)

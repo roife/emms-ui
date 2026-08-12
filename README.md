@@ -98,6 +98,7 @@ updates stale files, while retaining valid cached metadata.  Use
 | `[` / `]`, left/right arrow keys | Seek backward or forward. |
 | `r` | Toggle random playback. |
 | `R` | Toggle playlist repeat. |
+| `t` | Toggle current-track repeat. |
 | `c` | Show the cover view. |
 | `m` | Show track metadata. |
 | `l` | Show lyrics. |
