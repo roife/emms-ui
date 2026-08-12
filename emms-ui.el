@@ -84,6 +84,19 @@
 (defvar-local emms-ui--filter "")
 (defvar-local emms-ui--filter-function nil)
 (defvar-local emms-ui--refresh-function nil)
+(defun emms-ui--date-year (date)
+  "Return DATE's year as display text, accepting numeric years."
+  (cond ((numberp date) (number-to-string date))
+        ((stringp date) (emms-format-date-to-year date))))
+(defun emms-ui--track-year (track)
+  "Return TRACK's preferred release year as display text."
+  (or (emms-ui--date-year (emms-track-get track 'info-date))
+      (emms-ui--date-year (emms-track-get track 'info-originaldate))
+      (when-let* ((year (emms-track-get track 'info-year)))
+        (format "%s" year))
+      (when-let* ((year (emms-track-get track 'info-originalyear)))
+        (format "%s" year))
+      ""))
 (defun emms-ui--field (track property)
   "Return TRACK's PROPERTY as display text."
   (format "%s"
@@ -92,7 +105,7 @@
              (if (eq track (emms-playlist-current-selected-track))
                  (if emms-player-paused-p "⏸" "▶") ""))
             ('name (emms-track-name track))
-            ('info-year (or (emms-track-get-year track) ""))
+            ('info-year (emms-ui--track-year track))
             ('info-playing-time
              (emms-playing-time-format-time
               (or (emms-track-get track property) 0)))

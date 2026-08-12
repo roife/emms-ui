@@ -246,6 +246,11 @@
                      (info-originaldate . OriginalDate)
                      (info-originalyear . OriginalYear)))
     (should (member mapping emms-info-exiftool-field-map))))
+(ert-deftest emms-ui-formats-numeric-track-dates-as-years ()
+  (dolist (property '(info-date info-originaldate
+                      info-year info-originalyear))
+    (let ((track (emms-ui-test-track "/numeric-date" property 2022)))
+      (should (equal (emms-ui--field track 'info-year) "2022")))))
 (ert-deftest emms-ui-lyrics-delegates-parsing-to-emms ()
   (let ((track (emms-ui-test-track "/music/Test.mp3"))
         emms-ui-now--track emms-ui-now--lyrics)
