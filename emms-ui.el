@@ -160,15 +160,28 @@
 (defvar-local emms-ui-albums--columns 1)
 (defvar-local emms-ui-albums--sort 'album)
 (defvar-local emms-ui-albums--descending nil)
+(defun emms-ui-albums--year-or-name< (a b)
+  "Return non-nil when album entry A sorts before B by year and name."
+  (let ((a-track (cadr a))
+        (b-track (cadr b)))
+    (string< (concat (emms-ui--track-year a-track)
+                     (emms-track-get a-track 'info-album "misc"))
+             (concat (emms-ui--track-year b-track)
+                     (emms-track-get b-track 'info-album "misc")))))
+(defun emms-ui-albums--sort-by-year-or-name (albums)
+  "Sort album entries ALBUMS by year and name."
+  (sort albums #'emms-ui-albums--year-or-name<))
 (defun emms-ui-albums--data ()
   "Return albums grouped and naturally ordered by EMMS."
-  (mapcar
-   (lambda (album)
-     (cons (car album)
-           (sort (cdr album) #'emms-sort-natural-order-less-p)))
-   (emms-browser-make-sorted-alist
-    'info-album
-    (hash-table-values (emms-filters-last-search-cache)))))
+  (let ((emms-browser-album-sort-function
+         #'emms-ui-albums--sort-by-year-or-name))
+    (mapcar
+     (lambda (album)
+       (cons (car album)
+             (sort (cdr album) #'emms-sort-natural-order-less-p)))
+     (emms-browser-make-sorted-alist
+      'info-album
+      (hash-table-values (emms-filters-last-search-cache))))))
 (defun emms-ui-albums--sort (albums)
   "Sort ALBUMS according to the current album view."
   (let ((result
