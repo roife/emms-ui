@@ -732,7 +732,7 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
                              (* (max 1 max-rows) row-height))))
              (image (create-image file nil nil :width size :height size))
              (prefix (make-string
-                      (max 0 (/ (- width (ceiling size char-width)) 2))
+                      (max 0 (/ (- width (ceiling (* (image-compute-scaling-factor) size) char-width)) 2))
                       ?\s)))
         (concat prefix (propertize " " 'display image))))))
 
