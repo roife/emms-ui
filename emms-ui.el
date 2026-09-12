@@ -50,13 +50,35 @@
   "EMMS properties displayed in the song list, in display order."
   :type '(repeat symbol))
 
+(defcustom emms-ui-music-directory
+  (expand-file-name "Music/Music/Media.localized/Music/" "~")
+  "Root directory in which edited audio files are organized.
+The expected layout below this directory is ARTIST/ALBUM/TRACK TITLE.EXT.
+Set this to nil to disable automatic file organization."
+  :type '(choice (const :tag "Do not organize files" nil) directory))
+
+(defcustom emms-ui-exiftool-program "exiftool"
+  "Program used to write tags to MPEG-4 audio files."
+  :type 'string)
+
 (defvar emms-info-exiftool-field-map)
+(defvar emms-tag-editor-formats)
+(defvar emms-tag-editor-log-buffer)
+(defvar emms-tag-editor-tagfile-functions)
+(defvar emms-tag-editor-tags)
+(declare-function emms-tag-editor-apply "emms-tag-editor" (tracks))
+(declare-function emms-tag-editor-edit-track "emms-tag-editor"
+                  (track &optional edit-anyway))
+(declare-function emms-tag-editor-make-format "emms-tag-editor" (tags))
+(declare-function emms-tag-editor--tagfile-function "emms-tag-editor" (track))
 (with-eval-after-load 'emms-info-exiftool
   ;; Recent EMMS display code understands release and original dates, but the
   ;; ExifTool reader's default map only includes the legacy Year field.
   (dolist (mapping '((info-date . ContentCreateDate)
                      (info-originaldate . OriginalDate)
-                     (info-originalyear . OriginalYear)))
+                     (info-originalyear . OriginalYear)
+                     (info-discnumber . DiskNumber)
+                     (info-compilation . Compilation)))
     (add-to-list 'emms-info-exiftool-field-map mapping)))
 (defcustom emms-ui-now-playing-default-view 'cover
   "Initial Now Playing view."
@@ -384,6 +406,7 @@
   "<right>" #'emms-ui-albums-next "<left>" #'emms-ui-albums-previous
   "<down>" #'emms-ui-albums-down "<up>" #'emms-ui-albums-up
   "a" #'emms-ui-albums-add "v" #'emms-ui-albums-show-list
+  "e" #'emms-ui-edit-metadata
   "/" #'emms-ui-filter "C-c C-k" #'emms-ui-clear-filter
   "s" #'emms-ui-albums-sort "S" #'emms-ui-albums-reverse-sort
   "l" #'emms-ui-list "N" #'emms-ui-now-playing
@@ -554,10 +577,33 @@
                  (emms-ui-list--metadata-missing-p track))
         (emms-info-initialize-track track t)))))
 
+(defun emms-ui--track-at-point ()
+  "Return the track represented at point in an EMMS UI view."
+  (or (cond
+       ((derived-mode-p 'emms-ui-list-mode) (tabulated-list-get-id))
+       ((derived-mode-p 'emms-ui-albums-mode)
+        (get-text-property (point) 'emms-ui-track))
+       ((derived-mode-p 'emms-ui-now-playing-mode)
+        (emms-playlist-current-selected-track)))
+      (user-error "No track at point")))
+
+(defun emms-ui-edit-metadata (&optional track)
+  "Edit metadata for TRACK, or for the track represented at point.
+After the tag editor writes the changes, the file is organized below
+`emms-ui-music-directory' when that option is non-nil."
+  (interactive)
+  (require 'emms-tag-editor)
+  (let* ((original (or track (emms-ui--track-at-point)))
+         (editable (copy-sequence original)))
+    (emms-track-set editable 'orig-track
+                    (or (emms-track-get original 'orig-track) original))
+    (emms-tag-editor-edit-track editable)))
+
 (defvar-keymap emms-ui-list-mode-map
   :parent tabulated-list-mode-map
   "RET" #'emms-ui-list-play "a" #'emms-ui-list-add
   "A" #'emms-ui-list-play-album
+  "e" #'emms-ui-edit-metadata
   "/" #'emms-ui-filter "C-c C-k" #'emms-ui-clear-filter
   "s" #'tabulated-list-sort "C" #'emms-ui-list-configure-columns
   "N" #'emms-ui-now-playing "g" #'emms-ui-refresh "q" #'quit-window)
@@ -917,6 +963,7 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
   "r" #'emms-ui-now-playing-toggle-random
   "R" #'emms-ui-now-playing-toggle-repeat
   "t" #'emms-ui-now-playing-toggle-repeat-track
+  "e" #'emms-ui-edit-metadata
   "c" #'emms-ui-now-playing-view "m" #'emms-ui-now-playing-view
   "l" #'emms-ui-now-playing-view "p" #'emms-ui-now-playing-view
   "g" #'emms-ui-refresh "q" #'emms-ui-now-playing-quit)
@@ -964,6 +1011,248 @@ FORCE-METADATA is non-nil, reread metadata for every cached track."
     (when-let* ((buffer (get-buffer name))
                 ((get-buffer-window buffer t)))
       (with-current-buffer buffer (emms-ui-refresh t)))))
+
+;;;; Metadata writing and Apple Music-style organization
+
+(defconst emms-ui--m4a-tag-map
+  '((info-artist . "ItemList:Artist")
+    (info-albumartist . "ItemList:AlbumArtist")
+    (info-composer . "ItemList:Composer")
+    (info-title . "ItemList:Title")
+    (info-album . "ItemList:Album")
+    (info-tracknumber . "ItemList:TrackNumber")
+    (info-discnumber . "ItemList:DiskNumber")
+    (info-date . "ItemList:ContentCreateDate#")
+    (info-genre . "ItemList:Genre")
+    (info-compilation . "ItemList:Compilation")
+    (info-note . "ItemList:Comment"))
+  "ExifTool fields used when writing MPEG-4 audio metadata.")
+
+(defconst emms-ui--unsafe-path-character-regexp
+  "[[:cntrl:]\"*/:<>?|\\\\]"
+  "Regexp matching characters replaced in organized path components.")
+
+(defun emms-ui--tag-m4a (track)
+  "Write TRACK metadata to an MPEG-4 audio file with ExifTool."
+  (let ((program (executable-find emms-ui-exiftool-program)) arguments)
+    (unless program
+      (error "Cannot find %s" emms-ui-exiftool-program))
+    (dolist (mapping emms-ui--m4a-tag-map)
+      (when-let* ((value (emms-track-get track (car mapping))))
+        (push (format "-%s=%s" (cdr mapping) value) arguments)))
+    (if (null arguments)
+        0
+      (apply #'call-process program nil
+             (get-buffer-create emms-tag-editor-log-buffer) nil
+             (append (list "-quiet" "-overwrite_original_in_place")
+                     (nreverse arguments)
+                     (list (emms-track-name track)))))))
+
+(defun emms-ui--safe-path-component (value fallback)
+  "Return VALUE made safe for one path component, or FALLBACK when empty.
+Apple Music replaces characters that are unsafe or ambiguous in portable
+filenames with underscores."
+  (let* ((value (string-trim (format "%s" (or value ""))))
+         (value (replace-regexp-in-string
+                 emms-ui--unsafe-path-character-regexp "_" value))
+         (value (string-trim-right value "[ .]+")))
+    (if (member value '("" "." "..")) fallback value)))
+
+(defun emms-ui--metadata-numbers (value)
+  "Return all integers encoded in metadata VALUE."
+  (when value
+    (mapcar #'string-to-number
+            (split-string (format "%s" value) "[^[:digit:]]+" t))))
+
+(defun emms-ui--truthy-metadata-p (value)
+  "Return non-nil when metadata VALUE denotes true."
+  (and value
+       (not (memq value '(json-false :json-false)))
+       (not (member (downcase (format "%s" value))
+                    '("" "0" "false" "no" "nil")))))
+
+(defun emms-ui--compilation-p (track source root)
+  "Return non-nil when TRACK at SOURCE belongs below Compilations in ROOT."
+  (or (emms-ui--truthy-metadata-p
+       (emms-track-get track 'info-compilation))
+      (string-prefix-p
+       "Compilations/" (file-relative-name source root))))
+
+(defun emms-ui--organized-file-name (track source root)
+  "Return the Apple Music-style destination for TRACK at SOURCE below ROOT."
+  (let* ((compilation (emms-ui--compilation-p track source root))
+         (artist (emms-ui--safe-path-component
+                  (or (emms-track-get track 'info-albumartist)
+                      (emms-track-get track 'info-artist))
+                  "Unknown Artist"))
+         (album (emms-ui--safe-path-component
+                 (emms-track-get track 'info-album) "Unknown Album"))
+         (title (emms-ui--safe-path-component
+                 (emms-track-get track 'info-title)
+                 (file-name-base source)))
+         (track-number (car (emms-ui--metadata-numbers
+                             (emms-track-get track 'info-tracknumber))))
+         (disc-numbers (emms-ui--metadata-numbers
+                        (emms-track-get track 'info-discnumber)))
+         (disc-number (car disc-numbers))
+         (disc-count (cadr disc-numbers))
+         (prefix (cond
+                  ((and track-number disc-number
+                        (or (> disc-number 1) (> (or disc-count 0) 1)))
+                   (format "%d-%02d " disc-number track-number))
+                  (track-number (format "%02d " track-number))
+                  (t "")))
+         (extension (file-name-extension source t)))
+    (expand-file-name
+     (concat (file-name-as-directory
+              (if compilation "Compilations" artist))
+             (file-name-as-directory album)
+             prefix title extension)
+     root)))
+
+(defun emms-ui--cache-tables ()
+  "Return live EMMS cache tables, including filtered and stashed caches."
+  (delete-dups
+   (seq-filter
+    #'hash-table-p
+    (append (list emms-cache-db)
+            (mapcar #'cdr (and (boundp 'emms-filters-search-caches)
+                               emms-filters-search-caches))
+            (mapcar (lambda (entry)
+                      (let ((cache (cdr entry)))
+                        (if (and (symbolp cache) (boundp cache))
+                            (symbol-value cache) cache)))
+                    (and (boundp 'emms-filters-cache-stash)
+                         emms-filters-cache-stash))))))
+
+(defun emms-ui--update-cache-path (old-name new-name original-track)
+  "Replace OLD-NAME by NEW-NAME in EMMS caches using ORIGINAL-TRACK."
+  (let ((missing (make-symbol "missing")))
+    (dolist (cache (delq emms-cache-db (emms-ui--cache-tables)))
+      (let ((cached (gethash old-name cache missing)))
+        (unless (eq cached missing)
+          (remhash old-name cache)
+          (emms-track-set cached 'name new-name)
+          (puthash new-name cached cache)))))
+  (emms-cache-del old-name)
+  (emms-track-set original-track 'name new-name)
+  (emms-cache-set 'file new-name original-track))
+
+(defun emms-ui--update-playlist-paths (old-name new-name)
+  "Replace OLD-NAME by NEW-NAME in tracks held by live playlist buffers."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (bound-and-true-p emms-playlist-buffer-p)
+        (let ((position (point-min)))
+          (while (< position (point-max))
+            (when-let* ((track (get-text-property position 'emms-track)))
+              (when (equal (emms-track-name track) old-name)
+                (emms-track-set track 'name new-name)))
+            (setq position
+                  (or (next-single-property-change
+                       position 'emms-track nil (point-max))
+                      (point-max)))))))))
+
+(defun emms-ui--move-organized-track (track source root)
+  "Move edited TRACK from SOURCE into its organized location below ROOT."
+  (let ((destination (emms-ui--organized-file-name track source root)))
+    (unless (equal source destination)
+      (cond
+       ((not (file-exists-p source))
+        (message "Cannot organize missing file: %s" source)
+        nil)
+       ((file-exists-p destination)
+        (message "Cannot organize %s: destination exists: %s"
+                 source destination)
+        nil)
+       (t
+        (make-directory (file-name-directory destination) t)
+        (rename-file source destination)
+        (let ((original (or (emms-track-get track 'orig-track) track)))
+          (emms-track-set track 'name destination)
+          (emms-ui--update-cache-path source destination original)
+          (emms-ui--update-playlist-paths source destination))
+        destination)))))
+
+(defun emms-ui--refresh-library ()
+  "Refresh EMMS caches and visible UI after organized files have moved."
+  (emms-cache-sync nil)
+  (when (and (boundp 'emms-browser--cache-hash)
+             (hash-table-p emms-browser--cache-hash))
+    (emms-browser-clear-cache-hash))
+  (emms-ui--metadata-event))
+
+(defun emms-ui--tag-write-failed-p (source log-start)
+  "Return non-nil when the tag editor logged a failure for SOURCE.
+Only inspect log text added after LOG-START."
+  (when-let* ((buffer (and (boundp 'emms-tag-editor-log-buffer)
+                           (get-buffer emms-tag-editor-log-buffer))))
+    (with-current-buffer buffer
+      (save-excursion
+        (goto-char (min log-start (point-max)))
+        (re-search-forward
+         (concat "^Changing tags of " (regexp-quote source)
+                 " failed with exit value")
+         nil t)))))
+
+(defun emms-ui--tag-editor-apply-advice (apply-function tracks)
+  "Run APPLY-FUNCTION on TRACKS, then organize successfully written files."
+  (let* ((root (and emms-ui-music-directory
+                    (file-name-as-directory
+                     (expand-file-name emms-ui-music-directory))))
+         (log-start (if-let* ((buffer (and (boundp 'emms-tag-editor-log-buffer)
+                                           (get-buffer emms-tag-editor-log-buffer))))
+                        (with-current-buffer buffer (point-max))
+                      1))
+         (candidates
+          (and root
+               (seq-keep
+                (lambda (track)
+                  (let ((source (emms-track-name track)))
+                    (when (and (emms-track-get track 'tag-modified)
+                               (not (emms-track-get track 'newname))
+                               (emms-track-file-p track)
+                               (file-writable-p source)
+                               (emms-tag-editor--tagfile-function track)
+                               (file-in-directory-p source root))
+                      (cons track source))))
+                tracks))))
+    (prog1 (funcall apply-function tracks)
+      (let (moved)
+        (dolist (candidate candidates)
+          (unless (emms-ui--tag-write-failed-p (cdr candidate) log-start)
+            (condition-case error-data
+                (when (emms-ui--move-organized-track
+                       (car candidate) (cdr candidate) root)
+                  (setq moved t))
+              (error
+               (message "Cannot organize %s: %s"
+                        (cdr candidate)
+                        (error-message-string error-data))))))
+        (if moved
+            (emms-ui--refresh-library)
+          (emms-ui--metadata-event))))))
+
+(defun emms-ui--setup-tag-editor ()
+  "Configure EMMS tag editing integration."
+  (add-to-list 'emms-tag-editor-tags '(info-discnumber . "D") t)
+  (add-to-list 'emms-tag-editor-tags '(info-compilation . "i") t)
+  (let ((format (emms-tag-editor-make-format
+                 '(info-artist info-albumartist info-composer info-title
+                   info-album info-tracknumber info-discnumber info-date
+                   info-genre info-compilation info-note))))
+    (unless (assoc "m4a" emms-tag-editor-formats)
+      (add-to-list 'emms-tag-editor-formats (cons "m4a" format))))
+  (unless (assoc "m4a" emms-tag-editor-tagfile-functions)
+    (add-to-list 'emms-tag-editor-tagfile-functions
+                 '("m4a" . emms-ui--tag-m4a)))
+  (unless (advice-member-p #'emms-ui--tag-editor-apply-advice
+                           #'emms-tag-editor-apply)
+    (advice-add 'emms-tag-editor-apply :around
+                #'emms-ui--tag-editor-apply-advice)))
+
+(with-eval-after-load 'emms-tag-editor
+  (emms-ui--setup-tag-editor))
 
 (dolist (hook '(emms-player-started-hook emms-player-paused-hook
                 emms-player-stopped-hook emms-player-finished-hook

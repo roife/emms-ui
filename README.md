@@ -62,6 +62,7 @@ In the Albums and song-list views:
 | `RET` | Play the album. |
 | `a` | Add the album to the playlist. |
 | `v` | Open the song list filtered to the selected album. |
+| `e` | Edit the focused track's metadata. |
 | `s` | Choose the sort field. |
 | `S` | Reverse the current sort order. |
 | `l` | Open the song list. |
@@ -77,6 +78,7 @@ Click the `▲` or `▼` indicator in the header line to reverse the sort order.
 | `RET` | Play the selected song and use the visible list order as the playlist. |
 | `a` | Add the selected song to the playlist. |
 | `A` | Play the album containing the selected song. |
+| `e` | Edit the selected song's metadata. |
 | `s` | Sort by the current column. |
 | `C` | Choose the columns for the current list. |
 | `N` | Open Now Playing. |
@@ -89,6 +91,33 @@ Opening the song list loads metadata missing from its displayed columns and
 updates stale files, while retaining valid cached metadata.  Use
 `C-u M-x emms-ui-list` to force metadata to be reread for every cached track.
 
+## Metadata editing and file organization
+
+Press `e` in the Albums, song-list, or Now Playing view to edit a track with
+the EMMS tag editor.  After the edited tags have been written successfully,
+`emms-ui` organizes files already inside `emms-ui-music-directory` using the
+same layout as Apple Music:
+
+```text
+Album Artist/Album/01 Title.m4a
+Album Artist/Album/2-01 Title.m4a   # multi-disc releases
+Compilations/Album/01 Title.m4a     # compilations
+```
+
+The default root is `~/Music/Music/Media.localized/Music/`.  `/`, `:`, `?`,
+and other filename-unsafe characters are replaced by `_`, matching Apple
+Music's filenames.  Existing destination files are never overwritten.  The
+EMMS cache, active filtered caches, playlists, cover cache, and visible
+`emms-ui` views are refreshed after a move.
+
+MPEG-4 audio (`.m4a`) tags are written with ExifTool.  Set
+`emms-ui-exiftool-program` if it is not available as `exiftool`, or disable
+automatic organization with:
+
+```elisp
+(setq emms-ui-music-directory nil)
+```
+
 ## Now Playing
 
 | Key | Action |
@@ -99,6 +128,7 @@ updates stale files, while retaining valid cached metadata.  Use
 | `r` | Toggle random playback. |
 | `R` | Toggle playlist repeat. |
 | `t` | Toggle current-track repeat. |
+| `e` | Edit the current track's metadata. |
 | `c` | Show the cover view. |
 | `m` | Show track metadata. |
 | `l` | Show lyrics. |
@@ -114,6 +144,7 @@ Customize the package with `M-x customize-group RET emms-ui RET`, or set the opt
 ```elisp
 (setq emms-ui-album-cover-size 220
       emms-ui-album-focus-width 5
+      emms-ui-music-directory "~/Music/Music/Media.localized/Music/"
       emms-ui-track-columns
       '(info-tracknumber status info-title info-playing-time info-artist
                info-album info-genre)

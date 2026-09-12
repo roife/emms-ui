@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 编辑 metadata 后，按 Apple Music 的“专辑艺术家/专辑/曲号 标题”规则自动移动文件，并同步刷新 EMMS 缓存、播放列表和界面。
+- 为 `.m4a` 增加 ExifTool tag writer，并在三个视图中提供 `e` 编辑快捷键。
 - Now Playing 新增单曲循环控件及 `t` 快捷键，并让单曲循环与列表循环互斥。
 - 随机播放、列表循环和单曲循环启用时使用反显状态。
 

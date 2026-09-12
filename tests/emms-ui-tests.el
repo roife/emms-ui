@@ -1,12 +1,45 @@
 ;;; emms-ui-tests.el --- Tests for emms-ui -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'emms-ui)
+(require 'emms-tag-editor)
 (defun emms-ui-test-track (name &rest properties)
   "Return an isolated EMMS track named NAME with PROPERTIES."
-  (let ((emms-cache-get-function nil) (emms-cache-set-function nil)
-        (emms-track-initialize-functions nil) (track (emms-track 'file name)))
+  (let* ((emms-cache-get-function nil) (emms-cache-set-function nil)
+         (emms-track-initialize-functions nil) (track (emms-track 'file name)))
     (while properties (emms-track-set track (pop properties) (pop properties)))
     track))
+(defun emms-ui-test-write-file (file contents)
+  "Create FILE and write CONTENTS to it."
+  (make-directory (file-name-directory file) t)
+  (with-temp-file file (insert contents)))
+(defun emms-ui-test-read-file (file)
+  "Return FILE contents as a string."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (buffer-string)))
+(defmacro emms-ui-test-with-temp-directory (variable prefix &rest body)
+  "Bind VARIABLE to a temporary directory named with PREFIX while running BODY."
+  (declare (indent 2))
+  `(let ((,variable (file-name-as-directory (make-temp-file ,prefix t))))
+     (unwind-protect
+         (progn ,@body)
+       (delete-directory ,variable t))))
+(defun emms-ui-test-make-m4a (file)
+  "Create a short silent M4A audio FILE with FFmpeg."
+  (make-directory (file-name-directory file) t)
+  (call-process (executable-find "ffmpeg") nil nil nil
+                "-nostdin" "-v" "error" "-f" "lavfi"
+                "-i" "anullsrc=r=44100:cl=mono" "-t" "0.1"
+                "-c:a" "aac" "-y" file))
+(defun emms-ui-test-exiftool-value (file tag)
+  "Return ExifTool TAG from FILE without its display label."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8)
+          (status (call-process (executable-find emms-ui-exiftool-program)
+                                nil t nil "-s3" (concat "-" tag) file)))
+      (unless (zerop status)
+        (error "ExifTool failed for %s" tag))
+      (string-trim (buffer-string)))))
 (ert-deftest emms-ui-list-replaces-the-tracks-command ()
   (should (fboundp 'emms-ui-list))
   (should-not (fboundp 'emms-ui-tracks))
@@ -244,7 +277,9 @@
   (require 'emms-info-exiftool)
   (dolist (mapping '((info-date . ContentCreateDate)
                      (info-originaldate . OriginalDate)
-                     (info-originalyear . OriginalYear)))
+                     (info-originalyear . OriginalYear)
+                     (info-discnumber . DiskNumber)
+                     (info-compilation . Compilation)))
     (should (member mapping emms-info-exiftool-field-map))))
 (ert-deftest emms-ui-formats-numeric-track-dates-as-years ()
   (dolist (property '(info-date info-originaldate
@@ -276,7 +311,9 @@
         (dolist (binding '((?c . cover) (?m . metadata)
                            (?l . lyrics) (?p . playlist)))
           (let ((last-command-event (car binding)))
-            (call-interactively (key-binding (vector last-command-event)))
+            (call-interactively
+             (keymap-lookup emms-ui-now-playing-mode-map
+                            (char-to-string last-command-event)))
             (should (eq emms-ui-now--view (cdr binding)))))))))
 (ert-deftest emms-ui-now-playing-renders-cover-and-preserves-controls ()
   (let ((track (emms-ui-test-track "/music/Test.mp3" 'info-title "Test")))
@@ -373,5 +410,379 @@
   (should (eq (face-attribute 'emms-ui-now-playing-active
                               :inverse-video nil t)
               t)))
+(ert-deftest emms-ui-builds-apple-music-style-paths ()
+  (let ((root "/music/"))
+    (let ((track (emms-ui-test-track
+                  "/music/Old/Old/file.m4a"
+                  'info-albumartist "Artist"
+                  'info-artist "Guest"
+                  'info-album "Album: Deluxe"
+                  'info-title "Who are you?"
+                  'info-tracknumber "1 of 12"
+                  'info-discnumber "1 of 1")))
+      (should
+       (equal (emms-ui--organized-file-name
+               track (emms-track-name track) root)
+              "/music/Artist/Album_ Deluxe/01 Who are you_.m4a")))
+    (let ((track (emms-ui-test-track
+                  "/music/Old/Old/file.m4a"
+                  'info-albumartist "Artist"
+                  'info-album "Album"
+                  'info-title "Finale"
+                  'info-tracknumber "18 of 18"
+                  'info-discnumber "2 of 2")))
+      (should
+       (equal (emms-ui--organized-file-name
+               track (emms-track-name track) root)
+              "/music/Artist/Album/2-18 Finale.m4a")))
+    (let ((track (emms-ui-test-track
+                  "/music/Old/Old/file.m4a"
+                  'info-artist "Several Artists"
+                  'info-album "Soundtrack"
+                  'info-title "Theme"
+                  'info-tracknumber "2"
+                  'info-compilation "Yes")))
+      (should
+       (equal (emms-ui--organized-file-name
+               track (emms-track-name track) root)
+              "/music/Compilations/Soundtrack/02 Theme.m4a")))))
+(ert-deftest emms-ui-preserves-the-compilations-directory-from-the-source ()
+  (let* ((root "/music/")
+         (source "/music/Compilations/Old/file.mp3")
+         (track (emms-ui-test-track
+                 source 'info-artist "Artist" 'info-album "New"
+                 'info-title "Title")))
+    (should (equal (emms-ui--organized-file-name track source root)
+                   "/music/Compilations/New/Title.mp3"))))
+(ert-deftest emms-ui-uses-apple-style-fallbacks-and-number-prefixes ()
+  (let ((root "/music/"))
+    (dolist
+        (case
+         '((nil nil nil nil nil
+                "/music/Unknown Artist/Unknown Album/original.flac")
+           ("Artist" nil "Album" "Song" 7
+                     "/music/Artist/Album/07 Song.flac")
+           ("Artist" nil "Album" "Song" "7 of 11"
+                     "/music/Artist/Album/07 Song.flac")
+           ("Artist" "1/2" "Album" "Song" "7/11"
+                     "/music/Artist/Album/1-07 Song.flac")
+           ("Artist" "2" "Album" "Song" "7"
+                     "/music/Artist/Album/2-07 Song.flac")))
+      (pcase-let ((`(,artist ,disc ,album ,title ,number ,expected) case))
+        (let ((track (emms-ui-test-track
+                      "/music/Incoming/original.flac"
+                      'info-artist artist 'info-discnumber disc
+                      'info-album album 'info-title title
+                      'info-tracknumber number)))
+          (should (equal (emms-ui--organized-file-name
+                          track (emms-track-name track) root)
+                         expected)))))))
+(ert-deftest emms-ui-sanitizes-every-portable-filename-reserved-character ()
+  (should
+   (equal (emms-ui--safe-path-component
+           "  A/B:C?D*E\"F<G>H|I\\J.  " "fallback")
+          "A_B_C_D_E_F_G_H_I_J"))
+  (dolist (value '(nil "" "." ".." "  .  "))
+    (should (equal (emms-ui--safe-path-component value "fallback")
+                   "fallback"))))
+(ert-deftest emms-ui-prefers-album-artist-and-respects-false-compilation ()
+  (let* ((root "/music/")
+         (source "/music/Incoming/file.m4a")
+         (track (emms-ui-test-track
+                 source 'info-artist "Track Artist"
+                 'info-albumartist "Album Artist"
+                 'info-album "Album" 'info-title "Title"
+                 'info-compilation "No")))
+    (should (equal (emms-ui--organized-file-name track source root)
+                   "/music/Album Artist/Album/Title.m4a"))))
+(ert-deftest emms-ui-refuses-to-overwrite-an-existing-destination ()
+  (emms-ui-test-with-temp-directory root "emms-ui-collision-"
+    (let* ((source (expand-file-name "Incoming/source.m4a" root))
+           (destination (expand-file-name "Artist/Album/01 Title.m4a" root))
+           (track (emms-ui-test-track
+                   source 'info-artist "Artist" 'info-album "Album"
+                   'info-title "Title" 'info-tracknumber "1"))
+           (emms-cache-db (make-hash-table :test #'equal))
+           (emms-cache-modified-function nil))
+      (emms-ui-test-write-file source "source audio")
+      (emms-ui-test-write-file destination "existing audio")
+      (puthash source track emms-cache-db)
+      (should-not (emms-ui--move-organized-track track source root))
+      (should (equal (emms-track-name track) source))
+      (should (equal (emms-ui-test-read-file source) "source audio"))
+      (should (equal (emms-ui-test-read-file destination) "existing audio"))
+      (should (eq (gethash source emms-cache-db) track))
+      (should-not (gethash destination emms-cache-db)))))
+(ert-deftest emms-ui-does-not-move-files-outside-the-configured-root ()
+  (emms-ui-test-with-temp-directory root "emms-ui-root-"
+    (let* ((outside (make-temp-file "emms-ui-outside-" nil ".m4a" "audio"))
+           (track (emms-ui-test-track
+                   outside 'info-artist "Artist" 'info-album "Album"
+                   'info-title "Title" 'tag-modified t))
+           (emms-ui-music-directory root)
+           (metadata-events 0))
+      (unwind-protect
+          (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                     (lambda () (ert-fail "library refresh should not run")))
+                    ((symbol-function 'emms-ui--metadata-event)
+                     (lambda (&rest _) (cl-incf metadata-events))))
+            (emms-ui--tag-editor-apply-advice
+             (lambda (tracks)
+               (emms-track-set (car tracks) 'tag-modified nil))
+             (list track))
+            (should (file-exists-p outside))
+            (should (= metadata-events 1)))
+        (when (file-exists-p outside) (delete-file outside))))))
+(ert-deftest emms-ui-respects-disabled-automatic-organization ()
+  (emms-ui-test-with-temp-directory root "emms-ui-disabled-"
+    (let* ((source (expand-file-name "Incoming/source.m4a" root))
+           (track (emms-ui-test-track
+                   source 'info-artist "Artist" 'info-album "Album"
+                   'info-title "Title" 'tag-modified t))
+           (emms-ui-music-directory nil)
+           (metadata-events 0))
+      (emms-ui-test-write-file source "audio")
+      (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                 (lambda () (ert-fail "library refresh should not run")))
+                ((symbol-function 'emms-ui--metadata-event)
+                 (lambda (&rest _) (cl-incf metadata-events))))
+        (emms-ui--tag-editor-apply-advice
+         (lambda (tracks)
+           (emms-track-set (car tracks) 'tag-modified nil))
+         (list track)))
+      (should (file-exists-p source))
+      (should (= metadata-events 1)))))
+(ert-deftest emms-ui-updates-distinct-cache-and-playlist-track-objects ()
+  (emms-ui-test-with-temp-directory root "emms-ui-references-"
+    (let* ((source (expand-file-name "Incoming/source.mp3" root))
+           (destination (expand-file-name "Artist/Album/05 Title.mp3" root))
+           (original (emms-ui-test-track source))
+           (edited (emms-ui-test-track
+                    source 'info-artist "Artist" 'info-album "Album"
+                    'info-title "Title" 'info-tracknumber "5"
+                    'orig-track original))
+           (filtered-track (emms-ui-test-track source))
+           (stashed-track (emms-ui-test-track source))
+           (playlist-track (emms-ui-test-track source))
+           (emms-cache-db (make-hash-table :test #'equal))
+           (filtered (make-hash-table :test #'equal))
+           (stashed (make-hash-table :test #'equal))
+           (emms-filters-search-caches (list (cons "filtered" filtered)))
+           (emms-filters-cache-stash (list (cons "stashed" stashed)))
+           (emms-cache-modified-function nil)
+           (playlist (generate-new-buffer " *emms-ui-path-playlist*")))
+      (unwind-protect
+          (progn
+            (emms-ui-test-write-file source "audio")
+            (puthash source original emms-cache-db)
+            (puthash source filtered-track filtered)
+            (puthash source stashed-track stashed)
+            (with-current-buffer playlist
+              (setq-local emms-playlist-buffer-p t)
+              (insert (propertize "Track\n" 'emms-track playlist-track)))
+            (should (equal (emms-ui--move-organized-track edited source root)
+                           destination))
+            (should (file-exists-p destination))
+            (dolist (track (list original edited filtered-track
+                                 stashed-track playlist-track))
+              (should (equal (emms-track-name track) destination)))
+            (should (eq (gethash destination emms-cache-db) original))
+            (should (eq (gethash destination filtered) filtered-track))
+            (should (eq (gethash destination stashed) stashed-track))
+            (dolist (cache (list emms-cache-db filtered stashed))
+              (should-not (gethash source cache))))
+        (kill-buffer playlist)))))
+(ert-deftest emms-ui-organizes-batch-edits-with-one-library-refresh ()
+  (emms-ui-test-with-temp-directory root "emms-ui-batch-"
+    (let* ((sources (mapcar (lambda (name)
+                              (expand-file-name
+                               (concat "Incoming/" name ".m4a") root))
+                            '("one" "two")))
+           (tracks
+            (cl-loop for source in sources
+                     for number from 1
+                     collect (emms-ui-test-track
+                              source 'info-albumartist "Artist"
+                              'info-album "Album"
+                              'info-title (capitalize (file-name-base source))
+                              'info-tracknumber (number-to-string number)
+                              'tag-modified t)))
+           (emms-ui-music-directory root)
+           (emms-cache-db (make-hash-table :test #'equal))
+           (emms-cache-modified-function nil)
+           (refresh-count 0))
+      (dolist (source sources) (emms-ui-test-write-file source "audio"))
+      (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                 (lambda () (cl-incf refresh-count))))
+        (emms-ui--tag-editor-apply-advice
+         (lambda (items)
+           (dolist (track items)
+             (emms-track-set track 'tag-modified nil)))
+         tracks))
+      (should (= refresh-count 1))
+      (should (file-exists-p
+               (expand-file-name "Artist/Album/01 One.m4a" root)))
+      (should (file-exists-p
+               (expand-file-name "Artist/Album/02 Two.m4a" root)))
+      (dolist (source sources) (should-not (file-exists-p source))))))
+(ert-deftest emms-ui-organizes-only-after-tags-have-been-written ()
+  (emms-ui-test-with-temp-directory root "emms-ui-organize-"
+    (let* ((source (expand-file-name "Old/Album/old.m4a" root))
+           (destination (expand-file-name
+                         "Artist/New Album/03 New Title.m4a" root))
+           (original (emms-ui-test-track source))
+           (edited (copy-sequence original))
+           (emms-cache-db (make-hash-table :test #'equal))
+           (filtered (make-hash-table :test #'equal))
+           (emms-filters-search-caches (list (cons "filtered" filtered)))
+           (emms-cache-modified-function nil)
+           (emms-ui-music-directory root)
+           written refreshed)
+      (emms-ui-test-write-file source "audio")
+      (dolist (property '((info-albumartist . "Artist")
+                          (info-album . "New Album")
+                          (info-title . "New Title")
+                          (info-tracknumber . "3")
+                          (tag-modified . t)))
+        (emms-track-set edited (car property) (cdr property)))
+      (emms-track-set edited 'orig-track original)
+      (puthash source original emms-cache-db)
+      (puthash source original filtered)
+      (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                 (lambda () (setq refreshed t))))
+        (should
+         (eq (emms-ui--tag-editor-apply-advice
+              (lambda (tracks)
+                (should (file-exists-p source))
+                (setq written t)
+                (emms-track-set (car tracks) 'tag-modified nil)
+                'applied)
+              (list edited))
+             'applied)))
+      (should written)
+      (should refreshed)
+      (should-not (file-exists-p source))
+      (should (file-exists-p destination))
+      (should (equal (emms-track-name original) destination))
+      (should (eq (gethash destination emms-cache-db) original))
+      (should-not (gethash source emms-cache-db))
+      (should (eq (gethash destination filtered) original))
+      (should-not (gethash source filtered)))))
+(ert-deftest emms-ui-does-not-move-a-file-when-tag-writing-fails ()
+  (emms-ui-test-with-temp-directory root "emms-ui-write-failure-"
+    (let* ((source (expand-file-name "Incoming/source.m4a" root))
+           (destination (expand-file-name "Artist/Album/01 Title.m4a" root))
+           (track (emms-ui-test-track
+                   source 'info-artist "Artist" 'info-album "Album"
+                   'info-title "Title" 'info-tracknumber "1"
+                   'tag-modified t))
+           (emms-ui-music-directory root)
+           (emms-tag-editor-log-buffer " *emms-ui-write-failure-log*")
+           (metadata-events 0))
+      (unwind-protect
+          (progn
+            (emms-ui-test-write-file source "audio")
+            (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                       (lambda () (ert-fail "library refresh should not run")))
+                      ((symbol-function 'emms-ui--metadata-event)
+                       (lambda (&rest _) (cl-incf metadata-events))))
+              (emms-ui--tag-editor-apply-advice
+               (lambda (_tracks)
+                 (emms-tag-editor-log
+                  "Changing tags of %s failed with exit value 1" source))
+               (list track)))
+            (should (file-exists-p source))
+            (should-not (file-exists-p destination))
+            (should (= metadata-events 1)))
+        (when-let* ((buffer (get-buffer emms-tag-editor-log-buffer)))
+          (kill-buffer buffer))))))
+(ert-deftest emms-ui-m4a-writer-passes-flat-exiftool-arguments ()
+  (let ((track (emms-ui-test-track
+                "/music/file.m4a" 'info-title "Title"
+                'info-album "Album"))
+        arguments)
+    (cl-letf (((symbol-function 'executable-find) (lambda (_) "/bin/exiftool"))
+              ((symbol-function 'call-process)
+               (lambda (&rest args) (setq arguments args) 0)))
+      (should (zerop (emms-ui--tag-m4a track))))
+    (should (equal (append (seq-take arguments 2)
+                           (list (buffer-name (nth 2 arguments)))
+                           (nthcdr 3 arguments))
+                   '("/bin/exiftool" nil "*EMMS-LOG*" nil
+                     "-quiet" "-overwrite_original_in_place"
+                     "-ItemList:Title=Title" "-ItemList:Album=Album"
+                     "/music/file.m4a")))))
+(ert-deftest emms-ui-writes-tags-and-organizes-a-real-m4a-file ()
+  (skip-unless (and (executable-find "ffmpeg")
+                    (executable-find emms-ui-exiftool-program)))
+  (emms-ui-test-with-temp-directory root "emms-ui-real-m4a-"
+    (let* ((source (expand-file-name "Incoming/source.m4a" root))
+           (destination
+            (expand-file-name
+             "測試_Artist/Album_ Live/1-04 Who_Now_.m4a" root))
+           (original (emms-ui-test-track source))
+           (edited (emms-ui-test-track
+                    source 'info-artist "測試/Artist"
+                    'info-album "Album: Live" 'info-title "Who/Now?"
+                    'info-tracknumber "4 of 8" 'info-discnumber "1 of 2"
+                    'info-date "2026:09:11" 'info-compilation "No"
+                    'tag-modified t 'orig-track original))
+           (emms-ui-music-directory root)
+           (emms-tag-editor-tagfile-functions
+            '(("m4a" . emms-ui--tag-m4a)))
+           (emms-tag-editor-log-buffer " *emms-ui-real-m4a-log*")
+           (emms-cache-db (make-hash-table :test #'equal))
+           (emms-cache-modified-function nil)
+           (refresh-count 0))
+      (unwind-protect
+          (progn
+            (should (zerop (emms-ui-test-make-m4a source)))
+            (puthash source original emms-cache-db)
+            (cl-letf (((symbol-function 'emms-ui--refresh-library)
+                       (lambda () (cl-incf refresh-count))))
+              (emms-tag-editor-apply (list edited)))
+            (should (= refresh-count 1))
+            (should-not (file-exists-p source))
+            (should (file-exists-p destination))
+            (should-not (file-exists-p (concat destination "_original")))
+            (dolist (expected '((Artist . "測試/Artist")
+                                (Album . "Album: Live")
+                                (Title . "Who/Now?")
+                                (TrackNumber . "4 of 8")
+                                (DiskNumber . "1 of 2")
+                                (ContentCreateDate . "2026:09:11")
+                                (Compilation . "No")))
+              (should
+               (equal (emms-ui-test-exiftool-value
+                       destination (format "ItemList:%s" (car expected)))
+                      (cdr expected))))
+            (should (eq (gethash destination emms-cache-db) original))
+            (should-not (gethash source emms-cache-db)))
+        (when-let* ((buffer (get-buffer emms-tag-editor-log-buffer)))
+          (kill-buffer buffer))))))
+(ert-deftest emms-ui-tag-editor-setup-preserves-custom-m4a-handlers ()
+  (let ((custom-format "custom format")
+        (custom-writer #'ignore)
+        (emms-tag-editor-formats nil)
+        (emms-tag-editor-tagfile-functions nil)
+        (emms-tag-editor-tags nil))
+    (push (cons "m4a" custom-format) emms-tag-editor-formats)
+    (push (cons "m4a" custom-writer) emms-tag-editor-tagfile-functions)
+    (emms-ui--setup-tag-editor)
+    (should (equal (cdr (assoc "m4a" emms-tag-editor-formats))
+                   custom-format))
+    (should (eq (cdr (assoc "m4a" emms-tag-editor-tagfile-functions))
+                custom-writer))))
+(ert-deftest emms-ui-edit-metadata-retains-the-original-track ()
+  (let ((original (emms-ui-test-track "/music/file.m4a")) editable)
+    (cl-letf (((symbol-function 'emms-tag-editor-edit-track)
+               (lambda (track &optional _) (setq editable track))))
+      (emms-ui-edit-metadata original))
+    (should-not (eq editable original))
+    (should (eq (emms-track-get editable 'orig-track) original))))
+(ert-deftest emms-ui-binds-metadata-editing-in-every-view ()
+  (dolist (map (list emms-ui-albums-mode-map emms-ui-list-mode-map
+                     emms-ui-now-playing-mode-map))
+    (should (eq (keymap-lookup map "e") #'emms-ui-edit-metadata))))
 (provide 'emms-ui-tests)
 ;;; emms-ui-tests.el ends here
