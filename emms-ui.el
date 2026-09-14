@@ -594,9 +594,18 @@ After the tag editor writes the changes, the file is organized below
   (interactive)
   (require 'emms-tag-editor)
   (let* ((original (or track (emms-ui--track-at-point)))
-         (editable (copy-sequence original)))
+         (editable (copy-tree original)))
     (emms-track-set editable 'orig-track
                     (or (emms-track-get original 'orig-track) original))
+    ;; The default EMMS parser compares buffer contents with `string=', even
+    ;; though metadata readers may return numeric values (notably dates).
+    ;; Keep the original track intact, but give the editor the strings it
+    ;; expects so submitting a numeric tag does not signal a type error.
+    (dolist (tag emms-tag-editor-tags)
+      (when-let* ((property (car tag))
+                  (value (emms-track-get editable property))
+                  ((numberp value)))
+        (emms-track-set editable property (number-to-string value))))
     (emms-tag-editor-edit-track editable)))
 
 (defvar-keymap emms-ui-list-mode-map

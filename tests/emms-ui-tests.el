@@ -774,12 +774,16 @@
     (should (eq (cdr (assoc "m4a" emms-tag-editor-tagfile-functions))
                 custom-writer))))
 (ert-deftest emms-ui-edit-metadata-retains-the-original-track ()
-  (let ((original (emms-ui-test-track "/music/file.m4a")) editable)
+  (let ((original (emms-ui-test-track "/music/file.m4a"
+                                      'info-date 2025))
+        editable)
     (cl-letf (((symbol-function 'emms-tag-editor-edit-track)
                (lambda (track &optional _) (setq editable track))))
       (emms-ui-edit-metadata original))
     (should-not (eq editable original))
-    (should (eq (emms-track-get editable 'orig-track) original))))
+    (should (eq (emms-track-get editable 'orig-track) original))
+    (should (equal (emms-track-get editable 'info-date) "2025"))
+    (should (= (emms-track-get original 'info-date) 2025))))
 (ert-deftest emms-ui-binds-metadata-editing-in-every-view ()
   (dolist (map (list emms-ui-albums-mode-map emms-ui-list-mode-map
                      emms-ui-now-playing-mode-map))
